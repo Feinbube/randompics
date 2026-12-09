@@ -15,6 +15,7 @@ import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish  # noqa: E402
+from stamp import asset_stamp  # noqa: E402,F401  (re-exported: tests and tools import it from here)
 from albums import (album_for, photo_id, read_exclude, read_non_sbs, read_overrides,  # noqa: E402
                     read_private, write_non_sbs)
 from cover_policy import CURATED_COVERS, choose_cover  # noqa: E402
@@ -91,27 +92,6 @@ def reconcile_duplicates(build: Path) -> set[str]:
             shutil.rmtree(entry)
             removed.add(entry.name)
     return removed
-
-
-def asset_stamp(folder: Path) -> str:
-    """Cache-busting stamp for a photo's render assets.
-
-    The mask and plate files keep their names across builds and the vhost sends
-    max-age=3600, so a rebuilt matte is invisible to a browser that already has
-    the old file. The viewer appends this stamp to those URLs; it changes
-    whenever any of them is rewritten.
-    """
-    newest = 0
-    # Every per-photo file the viewer requests with this stamp, not only the
-    # layered-render ones: a rebuilt right eye or SBS pair must bust the cache too.
-    for name in ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth.jpg", "depth-bg.jpg",
-                 "sbs.jpg", "sbs-raw.jpg", "thumb.jpg", "thumb_sbs.jpg"):
-        path = folder / name
-        if path.exists():
-            newest = max(newest, path.stat().st_mtime_ns)
-    for path in folder.glob("mask*.png"):
-        newest = max(newest, path.stat().st_mtime_ns)
-    return format(newest, "x")[-10:]
 
 
 def covers_for(existing: list[dict], pins: dict[str, str] | None = None,
