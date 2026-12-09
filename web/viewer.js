@@ -92,6 +92,36 @@ void main() {
   outColor = vec4(rgb * a, a);
 }`;
 
+  // Folds all matte textures into two: the object coverage 1 - prod(1 - m_i) and
+  // the plate coverage 1 - prod(1 - smoothstep(0.6, 1, m_i)). Every object pass
+  // and every plate pass draws the same colour from the same texture, so
+  // successive ONE/ONE_MINUS_SRC_ALPHA draws only ever accumulate this coverage
+  // term. Baking it once at load replaces up to 2N full-mesh draws per frame
+  // (N = 8 mattes meant 17 draws of ~1.4M triangles) with three.
+  const COMBINE_VERT = `#version 300 es
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  v_uv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+  const COMBINE_FRAG = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_m;
+uniform float u_smooth;
+out vec4 outColor;
+void main() {
+  float m = texture(u_m, v_uv).r;
+  if (u_smooth > 0.5) m = smoothstep(0.6, 1.0, m);
+  outColor = vec4(m);
+}`;
+
+  // Drawing-buffer budget. A 4K display at devicePixelRatio 2 would otherwise
+  // shade ~33M pixels per pass on a phone-class GPU and trigger a GPU reset.
+  const MAX_PIXELS = 6e6;
+
   const BASE_AMP = 0.03;
   // Vertex spacing sets how finely a depth step follows the image edge. At
   // 320×240 a near edge broke into ~6 px facets at strong parallax (the pillar
@@ -135,12 +165,17 @@ void main() {
       parallax: 0, target: 0, lastPointer: 0,
       layers: null, maskDepths: [], fix: "",
       paused: false, running: false, dirty: true,
+      lost: false,
+      // The decoded source images. The GPU textures are derived from these, so
+      // a lost WebGL context (phone backgrounded, GPU reset) can be rebuilt
+      // without refetching anything.
+      src: { scene: null, depth: null, right: null, layers: null },
     };
 
-    function createProgram(gl) {
+    function createProgram(gl, vertexSource = VERT, fragmentSource = FRAG) {
       const prog = gl.createProgram();
-      gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
-      gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
+      gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, vertexSource));
+      gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, fragmentSource));
       gl.linkProgram(prog);
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
         throw new Error(gl.getProgramInfoLog(prog));
@@ -182,11 +217,15 @@ void main() {
       return { vao, count: indices.length };
     }
 
-    function textureFrom(image, internal, format) {
+    // `data` textures (depth, mattes) must reach the shader byte-for-byte, so the
+    // browser's colour-profile conversion is switched off for their upload.
+    function textureFrom(image, internal, format, data = false) {
       const gl = state.gl;
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
+      if (data) gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
       gl.texImage2D(gl.TEXTURE_2D, 0, internal, format, gl.UNSIGNED_BYTE, image);
+      if (data) gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.BROWSER_DEFAULT_WEBGL);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -194,11 +233,10 @@ void main() {
       return tex;
     }
 
-    function initGl() {
-      if (state.gl) return true;
-      const gl = canvas.getContext("webgl2", { antialias: true, alpha: true });
-      if (!gl) return false;
-      state.gl = gl;
+    // Programs, uniform locations and the two meshes: everything that dies with
+    // the GL context and is rebuilt after a restore.
+    function buildGlResources() {
+      const gl = state.gl;
       state.prog = createProgram(gl);
       state.loc = {
         fit: gl.getUniformLocation(state.prog, "u_fit"),
@@ -223,8 +261,67 @@ void main() {
       state.gridCoarse = buildGrid(gl, state.prog, PLATE_GRID_X, PLATE_GRID_Y);
       gl.bindVertexArray(state.grid.vao);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      // The matte combiner is optional: without it the layered path falls back
+      // to one draw per matte.
+      state.combine = null;
+      try {
+        const prog = createProgram(gl, COMBINE_VERT, COMBINE_FRAG);
+        gl.uniform1i(gl.getUniformLocation(prog, "u_m"), 0);
+        state.combine = {
+          prog, vao: gl.createVertexArray(),
+          smooth: gl.getUniformLocation(prog, "u_smooth"),
+        };
+      } catch (error) {
+        state.combine = null;
+      }
+      gl.useProgram(state.prog);
+    }
+
+    function initGl() {
+      if (state.gl) return true;
+      let gl = null;
+      try {
+        gl = canvas.getContext("webgl2", { antialias: true, alpha: true });
+      } catch (error) {
+        gl = null;
+      }
+      if (!gl) return false;
+      state.gl = gl;
+      try {
+        buildGlResources();
+      } catch (error) {
+        // A driver that rejects the shaders: report "no WebGL" so the caller
+        // shows the still image instead of a blank canvas.
+        state.gl = null;
+        state.prog = null;
+        return false;
+      }
+      canvas.addEventListener("webglcontextlost", (event) => {
+        // preventDefault asks the browser to restore the context later.
+        event.preventDefault();
+        state.lost = true;
+        state.textures = {};
+        state.layers = null;
+      });
+      canvas.addEventListener("webglcontextrestored", () => {
+        try {
+          buildGlResources();
+          state.lost = false;
+          uploadAll();
+        } catch (error) {
+          return;   // stays lost: the next restore event retries
+        }
+        state.dirty = true;
+        resize();
+        start();
+      });
       resize();
       start();
+      if (typeof ResizeObserver === "function") {
+        // The canvas box changes without a window resize (fonts loading, the
+        // lightbox opening, a layout shift): keep the drawing buffer in step.
+        new ResizeObserver(() => resize(true)).observe(canvas);
+      }
       return true;
     }
 
@@ -237,16 +334,26 @@ void main() {
       requestAnimationFrame(render);
     }
 
-    function resize() {
+    function resize(fromObserver = false) {
       if (!state.gl) return;
-      state.dirty = true;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
+      // A hidden canvas measures 0x0: the observer must not shrink the buffer to
+      // nothing, and explicit callers keep the old window-size fallback.
+      if (fromObserver && (rect.width < 1 || rect.height < 1)) return;
       const width = Math.max(1, rect.width || window.innerWidth);
       const height = Math.max(1, rect.height || window.innerHeight);
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      state.gl.viewport(0, 0, canvas.width, canvas.height);
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (width * height * dpr * dpr > MAX_PIXELS) dpr = Math.sqrt(MAX_PIXELS / (width * height));
+      const pixelWidth = Math.max(1, Math.round(width * dpr));
+      const pixelHeight = Math.max(1, Math.round(height * dpr));
+      // Assigning canvas.width clears the buffer even when the value is the
+      // same, so only touch it on a real change.
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+      }
+      state.dirty = true;
+      if (!state.lost) state.gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
     function fit() {
@@ -263,13 +370,16 @@ void main() {
         return;
       }
       requestAnimationFrame(render);
-      if (!state.gl || !state.prog) return;
+      if (!state.gl || !state.prog || state.lost) return;
       const gl = state.gl;
       if (!state.image) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         return;
       }
+      // Nothing uploaded yet (before load(), or between a context restore and
+      // its texture upload): drawing would sample unbound textures.
+      if (!state.textures.photo || !state.textures.depth) return;
       const dt = Math.min((now - (render.last || now)) / 1000, 0.1);
       render.last = now;
 
@@ -347,31 +457,41 @@ void main() {
         bind(0, state.textures.photo);
         bind(1, state.textures.depth);
         drawScene();
-        // 2. Background plate, once per matte: the scene with the object
-        // inpainted away, at the background's own depth, drawn only where that
-        // object's matte covers (alpha = smoothstep(matte)). Successive
-        // ONE/ONE_MINUS_SRC_ALPHA draws accumulate 1 - prod(1 - m_i), so the
-        // footprint is opaque wherever any object can uncover the base.
+        // 2. Background plate: the scene with the objects inpainted away, at the
+        // background's own depth, drawn only where an object's matte covers.
+        // 3. Objects: the scene texture with the matte as alpha, drawn over the
+        // plate. Both passes use the pre-combined coverage textures (one draw
+        // each); QA switches and a failed combiner use one draw per matte.
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        gl.uniform1f(state.loc.useMask, 2);
-        bind(0, layers.plateScene);
-        bind(1, layers.plateDepth);
-        for (let i = 0; i < layers.masks.length && fix !== "N"; i += 1) {
-          bind(2, layers.masks[i]);
+        if (layers.combined && !fix) {
+          gl.uniform1f(state.loc.useMask, 1);
+          bind(0, layers.plateScene);
+          bind(1, layers.plateDepth);
+          bind(2, layers.combined.plate);
           drawPlate();
-        }
-        // 3. Objects, far to near, each the scene texture with its own matte as
-        // alpha. A nearer matte is drawn last; adjacent mattes overlap through
-        // their hysteresis growth, so the plate cannot show at a shared seam.
-        gl.uniform1f(state.loc.useMask, 1);
-        bind(0, state.textures.photo);
-        bind(1, state.textures.depth);
-        for (let i = 0; i < layers.masks.length; i += 1) {
-          bind(2, layers.masks[i]);
-          const md = state.maskDepths[i];
-          gl.uniform1f(state.loc.flat, fix === "B" && typeof md === "number" ? md : -1);
+          bind(0, state.textures.photo);
+          bind(1, state.textures.depth);
+          bind(2, layers.combined.object);
+          gl.uniform1f(state.loc.flat, -1);
           drawScene();
+        } else {
+          gl.uniform1f(state.loc.useMask, 2);
+          bind(0, layers.plateScene);
+          bind(1, layers.plateDepth);
+          for (let i = 0; i < layers.masks.length && fix !== "N"; i += 1) {
+            bind(2, layers.masks[i]);
+            drawPlate();
+          }
+          gl.uniform1f(state.loc.useMask, 1);
+          bind(0, state.textures.photo);
+          bind(1, state.textures.depth);
+          for (let i = 0; i < layers.masks.length; i += 1) {
+            bind(2, layers.masks[i]);
+            const md = state.maskDepths[i];
+            gl.uniform1f(state.loc.flat, fix === "B" && typeof md === "number" ? md : -1);
+            drawScene();
+          }
         }
         gl.uniform1f(state.loc.flat, -1);
         gl.uniform1f(state.loc.useMask, 0);
@@ -383,8 +503,12 @@ void main() {
         gl.uniform1f(state.loc.alpha, 1);
         gl.uniform1f(state.loc.useMask, 0);
         gl.uniform1f(state.loc.dilate, dilateFor(state.parallax));
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, state.textures.photo);
+        // Bind both units explicitly. Relying on what the last frame (or the last
+        // texture upload, which binds on whichever unit is active) left behind made
+        // the depth view show a matte when it was switched on right after the
+        // layers loaded.
+        bind(0, state.textures.photo);
+        bind(1, state.textures.depth);
         drawScene();
       }
 
@@ -404,25 +528,132 @@ void main() {
       }
     }
 
-    function load(scene, depth, anchor) {
-      if (!initGl()) return false;
-      state.dirty = true;
+    // ---- GPU upload (derived from state.src, so it can be redone on restore) ----
+
+    function deleteTex(tex) {
+      if (tex && state.gl && !state.lost) state.gl.deleteTexture(tex);
+    }
+
+    function uploadPhoto() {
       const gl = state.gl;
-      if (state.textures.photo) gl.deleteTexture(state.textures.photo);
-      if (state.textures.depth) gl.deleteTexture(state.textures.depth);
-      // The previous photo's right eye must not leak into this one.
-      if (state.textures.right) {
-        gl.deleteTexture(state.textures.right);
-        state.textures.right = null;
-      }
-      dropLayers();
-      state.disparity = 0;
-      state.textures.photo = textureFrom(scene, gl.RGBA8, gl.RGBA);
-      state.textures.depth = textureFrom(depth, gl.R8, gl.RED);
+      if (!gl || state.lost) return;
+      deleteTex(state.textures.photo);
+      deleteTex(state.textures.depth);
+      state.textures.photo = null;
+      state.textures.depth = null;
+      if (!state.src.scene || !state.src.depth) return;
+      state.textures.photo = textureFrom(state.src.scene, gl.RGBA8, gl.RGBA);
+      state.textures.depth = textureFrom(state.src.depth, gl.R8, gl.RED, true);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, state.textures.photo);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, state.textures.depth);
+    }
+
+    function uploadRight() {
+      const gl = state.gl;
+      if (!gl || state.lost) return;
+      deleteTex(state.textures.right);
+      state.textures.right = state.src.right
+        ? textureFrom(state.src.right, gl.RGBA8, gl.RGBA) : null;
+    }
+
+    // Bakes the object and plate coverage textures from the individual mattes
+    // (see COMBINE_FRAG). Returns null if the GPU cannot render to R8, in which
+    // case the viewer draws one pass per matte.
+    function bakeCombined(masks, sizeSource) {
+      const gl = state.gl;
+      const combine = state.combine;
+      if (!combine || !masks.length) return null;
+      const width = sizeSource.naturalWidth || sizeSource.width;
+      const height = sizeSource.naturalHeight || sizeSource.height;
+      if (!width || !height) return null;
+      const target = () => {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return tex;
+      };
+      const object = target();
+      const plate = target();
+      const fbo = gl.createFramebuffer();
+      const previous = gl.getParameter(gl.VIEWPORT);
+      let ok = true;
+      try {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.viewport(0, 0, width, height);
+        gl.useProgram(combine.prog);
+        gl.bindVertexArray(combine.vao);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.activeTexture(gl.TEXTURE0);
+        for (const [tex, smooth] of [[object, 0], [plate, 1]]) {
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+          if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+            ok = false;
+            break;
+          }
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.uniform1f(combine.smooth, smooth);
+          for (const mask of masks) {
+            gl.bindTexture(gl.TEXTURE_2D, mask);
+            gl.drawArrays(gl.TRIANGLES, 0, 3);
+          }
+        }
+      } catch (error) {
+        ok = false;
+      }
+      gl.disable(gl.BLEND);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.viewport(previous[0], previous[1], previous[2], previous[3]);
+      gl.useProgram(state.prog);
+      gl.bindVertexArray(state.grid.vao);
+      if (!ok || gl.getError() !== gl.NO_ERROR) {
+        gl.deleteTexture(object);
+        gl.deleteTexture(plate);
+        return null;
+      }
+      return { object, plate };
+    }
+
+    function uploadLayers() {
+      const gl = state.gl;
+      if (!gl || state.lost) return;
+      dropLayerTextures();
+      const source = state.src.layers;
+      if (!source) return;
+      const masks = source.masks.map((image) => textureFrom(image, gl.R8, gl.RED, true));
+      state.layers = {
+        plateScene: textureFrom(source.plateScene, gl.RGBA8, gl.RGBA),
+        plateDepth: textureFrom(source.plateDepth, gl.R8, gl.RED, true),
+        masks,
+        combined: bakeCombined(masks, source.masks[0] || source.plateScene),
+      };
+    }
+
+    function uploadAll() {
+      uploadPhoto();
+      uploadRight();
+      uploadLayers();
+    }
+
+    function load(scene, depth, anchor) {
+      if (!initGl()) return false;
+      state.dirty = true;
+      // The previous photo's right eye and layers must not leak into this one.
+      state.src = { scene, depth, right: null, layers: null };
+      dropLayerTextures();
+      deleteTex(state.textures.right);
+      state.textures.right = null;
+      state.disparity = 0;
+      state.maskDepths = [];
+      uploadPhoto();
       state.image = { w: scene.naturalWidth, h: scene.naturalHeight };
       state.anchor = typeof anchor === "number" ? anchor : 0.5;
       resize();
@@ -433,31 +664,32 @@ void main() {
 
     // Drop the layered textures (photo change, clear, fallback to the
     // single-layer render).
-    function dropLayers() {
-      const gl = state.gl;
-      if (!gl || !state.layers) {
-        state.layers = null;
-        return;
-      }
-      gl.deleteTexture(state.layers.plateScene);
-      gl.deleteTexture(state.layers.plateDepth);
-      for (const mask of state.layers.masks) gl.deleteTexture(mask);
+    function dropLayerTextures() {
+      const layers = state.layers;
       state.layers = null;
+      if (!layers) return;
+      deleteTex(layers.plateScene);
+      deleteTex(layers.plateDepth);
+      for (const mask of layers.masks) deleteTex(mask);
+      if (layers.combined) {
+        deleteTex(layers.combined.object);
+        deleteTex(layers.combined.plate);
+      }
+    }
+
+    function dropLayers() {
+      state.src.layers = null;
+      dropLayerTextures();
     }
 
     // The inpainted background plate (scene + depth) and the object mattes,
     // loaded after the photo is on screen. Until this succeeds the viewer keeps
     // the single-layer mesh, so an older build or share snapshot still renders.
     function setLayers(plateScene, plateDepth, maskImages) {
-      if (!initGl() || !state.textures.photo) return false;
-      const gl = state.gl;
+      if (!initGl() || !state.src.scene) return false;
       state.dirty = true;
-      dropLayers();
-      state.layers = {
-        plateScene: textureFrom(plateScene, gl.RGBA8, gl.RGBA),
-        plateDepth: textureFrom(plateDepth, gl.R8, gl.RED),
-        masks: maskImages.map((image) => textureFrom(image, gl.R8, gl.RED)),
-      };
+      state.src.layers = { plateScene, plateDepth, masks: maskImages };
+      uploadLayers();
       return true;
     }
 
@@ -471,11 +703,10 @@ void main() {
     // The real right eye, loaded after the photo is on screen. A missing file
     // (older build, share snapshot) simply means no far-end fade.
     function setRight(image, disparity) {
-      if (!initGl() || !state.textures.photo) return;
-      const gl = state.gl;
+      if (!initGl() || !state.src.scene) return;
       state.dirty = true;
-      if (state.textures.right) gl.deleteTexture(state.textures.right);
-      state.textures.right = textureFrom(image, gl.RGBA8, gl.RGBA);
+      state.src.right = image;
+      uploadRight();
       setDisparity(disparity);
     }
 
@@ -495,13 +726,15 @@ void main() {
       const gl = state.gl;
       if (!gl) return;
       state.dirty = true;
-      if (state.textures.photo) gl.deleteTexture(state.textures.photo);
-      if (state.textures.depth) gl.deleteTexture(state.textures.depth);
-      if (state.textures.right) gl.deleteTexture(state.textures.right);
+      deleteTex(state.textures.photo);
+      deleteTex(state.textures.depth);
+      deleteTex(state.textures.right);
       state.textures = {};
       dropLayers();
+      state.src = { scene: null, depth: null, right: null, layers: null };
       state.image = null;
       state.disparity = 0;
+      if (state.lost) return;
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
