@@ -61,6 +61,7 @@ Strength is the UI slider, `max=200` ⇒ `amp = 0.06`; the default page state is
 | `clamp_depth_slope()` | `render.py` | stop the mesh folding at a depth step | **reverted** — see §5 |
 | `DEPTH_REPAIRS` + `repair_depth_bands()` | `render.py` | per-photo depth repair; the cheek under the eye alternated 58/36/61 levels and slid 2.7 px/row | eye row shear 2.67 → 1.36 px |
 | cache-bust every per-photo asset | `app.js` | `scene.jpg`/`depth.jpg` were requested **without** `?v=`; a rebuild changed them and browsers kept the old file for an hour, which reads as "you didn't publish it" | 17 call sites now pass `photo.v` |
+| `MATTE_REPAIRS` + `cover_matte_rim()` | `render.py` | rim outside every matte was overpainted by the plate pass (§3b) | ear sliver gone; 944 px added to one matte; depth untouched |
 
 `pipeline/album_overrides.txt`, `private_albums.txt`, `non_sbs.txt`, `exclude.txt` and
 `.hermes.md` are **excluded** from this snapshot: they are production/agent state, not code.
@@ -68,6 +69,10 @@ Strength is the UI slider, `max=200` ⇒ `amp = 0.06`; the default page state is
 ---
 
 ## 3. The defect, precisely
+
+> **Superseded — see §3b.** The fold chain below is *not* what produces the visible sliver on
+> this photo. It is kept for the measurements, which are correct as measurements, but the
+> diagnosis was wrong, which is why every fold-reducing attempt in §5 failed to fix the ear.
 
 The ear's upper rim is *thin stone in front of bright sky*. Measured on the shipped assets:
 
@@ -84,6 +89,36 @@ The ear's upper rim is *thin stone in front of bright sky*. Measured on the ship
 
 So the chain is: depth misreads a shadowed rim → the rim has no matte → the base warp folds there
 → sky appears inside the stone.
+
+---
+
+## 3b. The defect, corrected (measured 2026-12-10)
+
+**Cause: the plate pass paints sky over rim pixels that no matte covers.**
+
+- The ear's upper rim is a shaded band ~15–25 px wide that lies *outside every matte* (the
+  matte contour runs along its inner edge). Only the base mesh draws it.
+- The plate pass paints the inpainted background over every matte footprint pixel. Only an
+  object pass re-covers pixels, and only where a matte says so. A base-only pixel that lands in
+  the plate footprint is therefore overpainted with sky: a sky-coloured bite out of the rim and a
+  detached streak, at cursor-left, strength 2.
+- It is not a fold. With the shipped `depth.jpg` the ear box (scene x 600–880, y 250–470) has
+  **0** pixels with ds/dx < -1 at cursor-left (19 699 frame-wide). Cursor-right has 2 109 ear
+  pixels with ds/dx > +1, but those folds are covered by the foreground and render clean.
+- Isolation, rendered with the real viewer at 1:1: layered = sliver; base mesh only = smeared
+  but no isolated bite; layered with the plate pass off (`?fix=N`) = rim whole.
+- A real 3–4× stretch band exists just outside the rim (834 px >3×). Limiting it with a local,
+  feathered blur (834 → 28 px >3×) changed nothing visible. Stretch is not the cause either.
+
+**Fix:** `render.py::cover_matte_rim()` + `MATTE_REPAIRS` add the uncovered rim to the matte it
+touches (region growing through non-sky pixels inside a per-photo box, overlapping the old matte
+so the seam stays opaque). 944 px added to `mask5.png`; `depth.jpg` is byte-identical. Whole-frame
+diff vs the previous render at strength 2: cursor-left 1 242 px, centre 97 px, cursor-right 0 px,
+all inside the ear box. Never re-matte to do this: patch the deployed mask (see §4.3).
+
+**Metric lesson.** The fold metric (ds/dx < -1) only detects overlap, so it reported 0 on a photo
+that visibly failed. Before adding a depth-side metric to a defect, render with each pass
+switched off (`?fix=N`, base only) and confirm which pass draws the artifact.
 
 ---
 
@@ -125,6 +160,7 @@ So the chain is: depth misreads a shadowed rim → the rim has no matte → the 
 | hard binary alpha instead of the learned one | sky sliver unchanged ⇒ not a matte problem |
 | mesh 1920×1440 instead of 960×720 | unchanged |
 | shader-side fold guard (limit the per-vertex shift step) | **broke the vertex shader** (2×2 tiled render); reverted, no data |
+| local, feathered blur of the 3–4× stretch band at the rim | stretch >3×: 834 → 28 px; rendered sliver unchanged (it is not a depth problem, §3b) |
 
 ---
 
