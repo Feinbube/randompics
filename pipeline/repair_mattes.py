@@ -102,6 +102,7 @@ def grow_one(mask: np.ndarray, scene: np.ndarray, claimed: np.ndarray,
 def main() -> int:
     photo = Path(sys.argv[1])
     write = "--write" in sys.argv
+    holes_only = "--holes-only" in sys.argv
     reach = int(sys.argv[sys.argv.index("--reach") + 1]) if "--reach" in sys.argv else 40
     tol = float(sys.argv[sys.argv.index("--tol") + 1]) if "--tol" in sys.argv else 34
     cap = float(sys.argv[sys.argv.index("--cap") + 1]) if "--cap" in sys.argv else 4.0
@@ -138,7 +139,7 @@ def main() -> int:
         # the matte itself is exempt from the "already claimed" test
         own = img >= 128
         others = claimed & ~own
-        new, added = grow_one(img, scene, others, reach, tol, cap)
+        new, added = (img, 0) if holes_only else grow_one(img, scene, others, reach, tol, cap)
         out_masks.append((m, new))
         total += max(added, 0)
         report.append((m.name, added))
