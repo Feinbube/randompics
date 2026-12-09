@@ -10,8 +10,10 @@ Checks run against the live vhost through 127.0.0.1 (TLS + Host preserved).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,6 +37,39 @@ def rsync(src: Path, dst: Path, delete: bool = True, exclude: tuple[str, ...] = 
     cmd = ["rsync", "-a"] + (["--delete"] if delete else []) + [f"--exclude={e}" for e in exclude]
     cmd += [f"{src}/", f"{dst}/"]
     run(cmd)
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file in the same directory, so a browser never fetches a
+    half-written manifest/albums/covers file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+ASSET_REF = re.compile(r'((?:src|href)=")((?:[\w.-]+)\.(?:js|css))(?:\?v=[^"]*)?(")')
+
+
+def stamp_assets(docroot: Path) -> None:
+    """Rewrite the ?v= stamps in the deployed index.html from the files' content.
+
+    The stamps in web/index.html are bumped by hand, and a forgotten bump leaves
+    browsers on a cached (max-age=3600) viewer.js/app.js that no longer matches
+    the rest of the deploy. A content hash cannot be forgotten.
+    """
+    index = docroot / "index.html"
+    html = index.read_text()
+
+    def stamp(match: re.Match) -> str:
+        asset = docroot / match.group(2)
+        if not asset.is_file():
+            return match.group(0)
+        digest = hashlib.sha1(asset.read_bytes()).hexdigest()[:10]
+        return f"{match.group(1)}{match.group(2)}?v={digest}{match.group(3)}"
+
+    stamped = ASSET_REF.sub(stamp, html)
+    if stamped != html:
+        write_atomic(index, stamped)
 
 
 def curl(path: str, head: bool = False) -> tuple[int, bytes]:
@@ -64,13 +99,17 @@ def main() -> int:
 
     selected = publish.filter_rows(local)
 
-    rsync(REPO / "web", DOCROOT, exclude=("photos", "covers"))
+    # albums.json and covers.json are written below, filtered. Excluding them from
+    # the sync keeps the unfiltered source albums.json (private labels) from ever
+    # being served, and --delete from wiping covers.json while the sync runs.
+    rsync(REPO / "web", DOCROOT, exclude=("photos", "covers", "albums.json", "covers.json"))
+    stamp_assets(DOCROOT)
     # Never publish labels of private albums: /albums.json is fetched by the gallery.
     labels = json.loads((REPO / "web" / "albums.json").read_text())
     public_albums = {row["album"] for row in local}
     published = {slug: meta for slug, meta in labels.items() if slug in public_albums}
-    (DOCROOT / "albums.json").write_text(
-        json.dumps(published, indent=2, ensure_ascii=False) + "\n")
+    write_atomic(DOCROOT / "albums.json",
+                 json.dumps(published, indent=2, ensure_ascii=False) + "\n")
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
         for row in selected:
             handle.write(f"{row['id']}/\n")
@@ -89,19 +128,17 @@ def main() -> int:
             shutil.rmtree(entry)
         elif entry.is_file() and entry.name != "manifest.json":
             entry.unlink(missing_ok=True)
-    (DOCROOT / "photos" / "manifest.json").write_text(json.dumps(selected, indent=1) + "\n")
+    write_atomic(DOCROOT / "photos" / "manifest.json", json.dumps(selected, indent=1) + "\n")
     if os.environ.get("RP_SKIP_COVERS") == "1":
         # Fail closed: remove all public covers instead of republishing a stale pick.
         with tempfile.TemporaryDirectory() as empty:
             rsync(Path(empty), DOCROOT / "covers")
-        (DOCROOT / "covers.json").write_text("{}\n")
+        write_atomic(DOCROOT / "covers.json", "{}\n")
     else:
         rsync(REPO / "build" / "covers", DOCROOT / "covers")
         cover_map = REPO / "build" / "covers.json"
-        if cover_map.exists():
-            (DOCROOT / "covers.json").write_text(cover_map.read_text())
-        else:
-            (DOCROOT / "covers.json").write_text("{}\n")
+        write_atomic(DOCROOT / "covers.json",
+                     cover_map.read_text() if cover_map.exists() else "{}\n")
     run(["chmod", "-R", "a+rX", str(DOCROOT)])
 
     failures = []
