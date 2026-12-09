@@ -16,6 +16,7 @@ from pathlib import Path
 
 from albums import OVERRIDES_FILE, album_for, read_overrides, read_private, write_private
 import publish
+from stamp import asset_stamp
 import share as shares_mod
 
 REPO = Path(os.environ.get("RP_REPO", Path(__file__).resolve().parent.parent))
@@ -56,6 +57,7 @@ def rebuild_manifest(tree: Path, overrides: dict[str, str] | None = None) -> lis
         meta_file = out / "meta.json"
         meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
         rows.append({"id": out.name,
+                     "v": asset_stamp(out),
                      **meta,
                      "album": overrides.get(out.name) or album_for(out.name),
                      "ok": meta.get("depth", True) is not False})
