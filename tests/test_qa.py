@@ -69,6 +69,34 @@ class GateTest(unittest.TestCase):
             self.assertEqual(r["bare_folds"], 0,
                              "a fold under a matte cannot show as sky")
 
+    def test_matte_on_a_real_edge_scores_high(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            depth = np.full((H, W), 128, np.uint8)
+            scene = np.zeros((H, W, 3), np.uint8)
+            scene[:, : W // 2] = 30           # dark left half
+            scene[:, W // 2:] = 220           # bright right half -> one strong edge
+            mask = np.zeros((H, W), np.uint8)
+            mask[:, W // 2:] = 255            # boundary exactly on that edge
+            folder = make_photo(Path(tmp), depth, [mask])
+            cv2.imwrite(str(folder / "scene.jpg"), scene)
+            r = qa.measure(folder)
+            self.assertGreater(r["matte_edges_min"], 1.5)
+            self.assertEqual(r["matte_edges_weak"], 0)
+
+    def test_matte_through_flat_colour_scores_weak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            depth = np.full((H, W), 128, np.uint8)
+            scene = np.full((H, W, 3), 120, np.uint8)
+            scene[:, W // 4:] = 220                        # ONE strong edge at W/4
+            mask = np.zeros((H, W), np.uint8)
+            mask[10:40, W // 2:W // 2 + 14] = 255          # boundary runs through flat colour
+            folder = make_photo(Path(tmp), depth, [mask])
+            cv2.imwrite(str(folder / "scene.jpg"), scene)
+            r = qa.measure(folder)
+            self.assertLess(r["matte_edges_min"], 0.5,
+                            "a boundary that crosses no edge must score well below the frame mean")
+            self.assertEqual(r["matte_edges_weak"], 1)
+
     def test_exit_code_follows_the_threshold(self):
         with tempfile.TemporaryDirectory() as tmp:
             depth = np.full((H, W), 200, np.uint8)

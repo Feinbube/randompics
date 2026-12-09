@@ -57,6 +57,31 @@ def measure(folder: Path) -> dict:
         if n > worst[0]:
             worst = (n, m.name)
 
+    # Matte boundaries must sit on a real scene edge: a matte whose contour runs
+    # through flat colour drags the background with its subject ("halo"). Measured
+    # as mean |grad scene| on the contour / the frame's mean |grad|.
+    scene = cv2.imread(str(folder / "scene.jpg"), cv2.IMREAD_COLOR)
+    ratios = []
+    if scene is not None:
+        grey = scene.astype(np.float32).mean(axis=2)
+        gx = cv2.Sobel(grey, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(grey, cv2.CV_32F, 0, 1, ksize=3)
+        grad = cv2.magnitude(gx, gy)
+        frame = float(grad.mean())
+        for m in masks:
+            img = cv2.imread(str(m), cv2.IMREAD_UNCHANGED)
+            if img is None:
+                continue
+            if img.ndim == 3:
+                img = img[..., -1]
+            if img.shape != grad.shape:
+                img = cv2.resize(img, (grad.shape[1], grad.shape[0]), interpolation=cv2.INTER_NEAREST)
+            binary = img >= 128
+            k = np.ones((3, 3), np.uint8)
+            c = binary & ~(cv2.erode(binary.astype(np.uint8), k) > 0)
+            if c.sum() > 20 and frame > 0:
+                ratios.append(float(grad[c].mean() / frame))
+
     d = depth.astype(np.float32) / 255.0
     shift = (d - meta.get("anchor", 0.0)) * 0.03 * 2.0 * (1888.0 / 2.0)
     ds = np.diff(shift, axis=1)
@@ -71,7 +96,10 @@ def measure(folder: Path) -> dict:
     for i in range(1, n):
         if stats[i, cv2.CC_STAT_AREA] >= MIN_CLUSTER:
             keep |= labels == i
+    weak = [r for r in ratios if r < 1.0]
     return {"photo": folder.name, "masks": len(masks), "holes": holes,
+            "matte_edges_min": round(min(ratios), 2) if ratios else None,
+            "matte_edges_weak": len(weak),
             "worst_hole_mask": worst[1], "folds": int(fold.sum()),
             "folds_clustered": int(keep.sum()),
             "bare_folds": int((keep & ~cover).sum()),
@@ -88,6 +116,7 @@ def main() -> int:
         print(json.dumps(r))
     else:
         print(f"{r['photo']}: masks {r.get('masks')} holes {r.get('holes')} "
+              f"edge-min {r.get('matte_edges_min')} weak {r.get('matte_edges_weak')} "
               f"folds {r.get('folds_clustered')} (raw {r.get('folds')}) "
               f"bare {r.get('bare_folds')} cover {r.get('coverage')}%")
     bad = r.get("holes", 0) > max_holes or r.get("bare_folds", 0) > max_bare
