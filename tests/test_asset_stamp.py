@@ -1,4 +1,4 @@
-"""The ?v= cache-bust stamp: set by every manifest writer, moves when an asset does."""
+"""The ?v= cache-bust stamp: set by every manifest writer, moves when an asset's bytes do."""
 
 import json
 import os
@@ -31,16 +31,38 @@ class AssetStampTest(unittest.TestCase):
             self.assertEqual(rows[0]["v"], asset_stamp(folder))
             self.assertTrue(rows[0]["v"])
 
-    def test_stamp_moves_when_a_matte_or_the_right_eye_changes(self):
+    def test_stamp_moves_when_any_asset_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = make_photo(Path(tmp), "20250101-120000")
+            before = asset_stamp(folder)
+            for name in ("mask1.png", "scene-r.jpg", "sbs-raw.jpg", "depth.jpg", "scene.jpg"):
+                (folder / name).write_bytes(b"y")
+                after = asset_stamp(folder)
+                self.assertNotEqual(before, after, name)
+                before = after
+
+    def test_stamp_ignores_an_mtime_change_without_new_bytes(self):
+        # the old mtime-based stamp could not tell this apart from a real change
         with tempfile.TemporaryDirectory() as tmp:
             folder = make_photo(Path(tmp), "20250101-120000")
             before = asset_stamp(folder)
             for name in ("mask1.png", "scene-r.jpg", "sbs-raw.jpg"):
                 stat = (folder / name).stat()
                 os.utime(folder / name, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
-                after = asset_stamp(folder)
-                self.assertNotEqual(before, after, name)
-                before = after
+            self.assertEqual(before, asset_stamp(folder),
+                             "touching a file does not change what the browser downloads")
+
+    def test_stamp_is_stable_across_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = make_photo(Path(tmp), "20250101-120000")
+            self.assertEqual(asset_stamp(folder), asset_stamp(folder))
+
+    def test_a_new_matte_changes_the_stamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = make_photo(Path(tmp), "20250101-120000")
+            before = asset_stamp(folder)
+            (folder / "mask2.png").write_bytes(b"z")     # a rebuild with one more object
+            self.assertNotEqual(before, asset_stamp(folder))
 
     def test_build_still_exports_asset_stamp(self):
         import build  # noqa: F401  (heavy import; checks the re-export only)
