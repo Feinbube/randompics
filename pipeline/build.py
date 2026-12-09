@@ -102,7 +102,10 @@ def asset_stamp(folder: Path) -> str:
     whenever any of them is rewritten.
     """
     newest = 0
-    for name in ("scene.jpg", "scene-bg.jpg", "depth.jpg", "depth-bg.jpg"):
+    # Every per-photo file the viewer requests with this stamp, not only the
+    # layered-render ones: a rebuilt right eye or SBS pair must bust the cache too.
+    for name in ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth.jpg", "depth-bg.jpg",
+                 "sbs.jpg", "sbs-raw.jpg", "thumb.jpg", "thumb_sbs.jpg"):
         path = folder / name
         if path.exists():
             newest = max(newest, path.stat().st_mtime_ns)
