@@ -321,7 +321,7 @@ function renderGrid() {
     tile.setAttribute("aria-label", `${t("photoAria")(photoDate(photo.id))}${photo.ok ? ", 3D" : ""}`);
 
     const img = el("img");
-    img.src = photoUrl(photo.id, "thumb.jpg");
+    img.src = photoUrl(photo.id, "thumb.jpg", photo.v);
     img.alt = "";
     img.loading = "lazy";
     img.decoding = "async";
@@ -510,9 +510,9 @@ async function mountHow() {
     // No stereo pair (flat photo or a share without thumbs): show the left eye.
     pairBox.classList.remove("wiggle");
     pair.onerror = null;
-    pair.src = photoUrl(photo.id, "thumb.jpg");
+    pair.src = photoUrl(photo.id, "thumb.jpg", photo.v);
   };
-  pair.src = photoUrl(photo.id, photo.single ? "thumb.jpg" : "thumb_sbs.jpg");
+  pair.src = photoUrl(photo.id, photo.single ? "thumb.jpg" : "thumb_sbs.jpg", photo.v);
   if (photo.single) pairBox.classList.remove("wiggle");
   pairBox.dataset.label = t("leftRightEye");
   pairBox.appendChild(pair);
@@ -535,7 +535,7 @@ async function mountHow() {
   plateImg.onerror = () => {
     plateBox.hidden = true;
   };
-  plateImg.src = photoUrl(photo.id, "scene-bg.jpg");
+  plateImg.src = photoUrl(photo.id, "scene-bg.jpg", photo.v);
   plateBox.dataset.label = t("plateLabel");
   plateBox.appendChild(plateImg);
 
@@ -572,7 +572,7 @@ async function mountHow() {
         })
         .catch(() => {});
     } catch (error) {
-      canvas.replaceWith(Object.assign(el("img"), { src: photoUrl(photo.id, "thumb.jpg"), alt: "" }));
+      canvas.replaceWith(Object.assign(el("img"), { src: photoUrl(photo.id, "thumb.jpg", photo.v), alt: "" }));
     }
   });
   liveBox.addEventListener("pointermove", (event) => {
@@ -836,7 +836,7 @@ function loadRightEye(photo) {
 // single-layer mesh, so nothing breaks.
 function maskCount(photo) {
   const count = Math.round(Number(photo.masks));
-  return Number.isFinite(count) && count > 0 ? Math.min(count, 8) : 3;
+  return Number.isFinite(count) && count > 0 ? Math.min(count, 8) : 0;
 }
 
 function fetchLayers(photo) {
@@ -1036,7 +1036,7 @@ function toggleSbs() {
   setPressed(ui.sbs, on);
   if (on && state.photo) {
     ui.sbsview.dataset.fallback = "0";
-    ui.sbsview.src = photoUrl(state.photo.id, "sbs-raw.jpg");
+    ui.sbsview.src = photoUrl(state.photo.id, "sbs-raw.jpg", state.photo.v);
     ui.sbsview.hidden = false;
   } else {
     ui.sbsview.hidden = true;

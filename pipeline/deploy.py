@@ -31,6 +31,14 @@ def run(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file in the same directory, so a reader never sees a half
+    written JSON file and an interrupted deploy leaves the previous one intact."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
 def rsync(src: Path, dst: Path, delete: bool = True, exclude: tuple[str, ...] = ()) -> None:
     cmd = ["rsync", "-a"] + (["--delete"] if delete else []) + [f"--exclude={e}" for e in exclude]
     cmd += [f"{src}/", f"{dst}/"]
@@ -64,13 +72,17 @@ def main() -> int:
 
     selected = publish.filter_rows(local)
 
-    rsync(REPO / "web", DOCROOT, exclude=("photos", "covers"))
+    # albums.json and covers.json must never be copied from web/ as-is: web/ holds
+    # the unfiltered labels, so a plain sync would publish the private ones for the
+    # moment between the copy and the filtered rewrite below.
+    rsync(REPO / "web", DOCROOT,
+          exclude=("photos", "covers", "albums.json", "covers.json"))
     # Never publish labels of private albums: /albums.json is fetched by the gallery.
     labels = json.loads((REPO / "web" / "albums.json").read_text())
     public_albums = {row["album"] for row in local}
     published = {slug: meta for slug, meta in labels.items() if slug in public_albums}
-    (DOCROOT / "albums.json").write_text(
-        json.dumps(published, indent=2, ensure_ascii=False) + "\n")
+    write_atomic(DOCROOT / "albums.json",
+                 json.dumps(published, indent=2, ensure_ascii=False) + "\n")
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as handle:
         for row in selected:
             handle.write(f"{row['id']}/\n")
@@ -89,19 +101,20 @@ def main() -> int:
             shutil.rmtree(entry)
         elif entry.is_file() and entry.name != "manifest.json":
             entry.unlink(missing_ok=True)
-    (DOCROOT / "photos" / "manifest.json").write_text(json.dumps(selected, indent=1) + "\n")
+    write_atomic(DOCROOT / "photos" / "manifest.json",
+                 json.dumps(selected, indent=1) + "\n")
     if os.environ.get("RP_SKIP_COVERS") == "1":
         # Fail closed: remove all public covers instead of republishing a stale pick.
         with tempfile.TemporaryDirectory() as empty:
             rsync(Path(empty), DOCROOT / "covers")
-        (DOCROOT / "covers.json").write_text("{}\n")
+        write_atomic(DOCROOT / "covers.json", "{}\n")
     else:
         rsync(REPO / "build" / "covers", DOCROOT / "covers")
         cover_map = REPO / "build" / "covers.json"
         if cover_map.exists():
-            (DOCROOT / "covers.json").write_text(cover_map.read_text())
+            write_atomic(DOCROOT / "covers.json", cover_map.read_text())
         else:
-            (DOCROOT / "covers.json").write_text("{}\n")
+            write_atomic(DOCROOT / "covers.json", "{}\n")
     run(["chmod", "-R", "a+rX", str(DOCROOT)])
 
     failures = []
