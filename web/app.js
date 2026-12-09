@@ -849,9 +849,8 @@ function loadRightEye(photo) {
 // file is missing (older build, share snapshot) the viewer keeps the
 // single-layer mesh, so nothing breaks.
 function maskCount(photo) {
-  // meta.masks == 0 is a photo without separable objects: no layers at all.
-  // Only a manifest that predates the field (undefined) gets the legacy guess.
-  if (photo.masks === undefined || photo.masks === null) return 3;
+  // No masks field, or 0: a photo without separable objects, so no layer requests
+  // (a guess of 3 only produced 404s and dropped the layered render).
   const count = Math.round(Number(photo.masks));
   return Number.isFinite(count) && count > 0 ? Math.min(count, 8) : 0;
 }
