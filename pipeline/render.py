@@ -482,6 +482,67 @@ DEPTH_REPAIRS = {
     "20250427-125441": [(690, 400, 990, 495)],
 }
 
+# Per-photo matte repairs, boxes in SCENE pixels (x0, y0, x1, y1).
+#
+# A thin rim of an object can sit outside every matte (the depth model reads a
+# shaded rim against bright sky as background). The base mesh still draws it, but
+# the plate pass paints the inpainted background over every footprint pixel and
+# only an object pass re-covers it, so as the view moves the rim is overpainted
+# with sky: a bite out of the rim and a detached streak. Measured on 20250427-125441
+# (the mammoth's ear): 944 px of rim outside all mattes; with the plate pass off
+# (?fix=N) the rim renders whole. The fix belongs in the matte, not in the depth.
+MATTE_REPAIRS = {
+    "20250427-125441": [(690, 280, 810, 365)],
+}
+RIM_SKY_MARGIN = 14          # b - r above this reads as sky (antialiased edge included)
+RIM_GROW_PX = 40             # the rim may extend at most this far from the matte
+RIM_OVERLAP_PX = 13          # window overlapping the old matte so the seam stays opaque
+
+
+def cover_matte_rim(edges: list[np.ndarray], scene: np.ndarray, boxes) -> list[np.ndarray]:
+    """Add non-sky pixels that touch a matte inside `boxes` to the matte they touch.
+
+    Region growing from the matte through non-sky pixels, so the patch follows the
+    object's real rim (never a rectangle) and cannot leak into the sky. The patch
+    overlaps the existing matte, so the alpha at the seam is the maximum of two
+    opaque values rather than two half-transparent ramps (that dip let the plate
+    show as a hairline). Everything outside the boxes is untouched.
+    """
+    if not boxes or not edges:
+        return edges
+    h, w = edges[0].shape[:2]
+    scene_s = cv2.resize(scene, (w, h), interpolation=cv2.INTER_AREA)
+    blue, green, red = (scene_s[..., k].astype(np.int32) for k in (0, 1, 2))
+    sky = (blue > red + RIM_SKY_MARGIN) & (blue > green)
+    sx, sy = w / scene.shape[1], h / scene.shape[0]
+    out = [e.copy() for e in edges]
+    union = np.max(np.stack(edges), axis=0)
+    for x0, y0, x1, y1, *_ in boxes:
+        box = np.zeros((h, w), bool)
+        box[max(0, int(y0 * sy)):min(h, int(y1 * sy)), max(0, int(x0 * sx)):min(w, int(x1 * sx))] = True
+        candidate = ~sky & box
+        seed = union >= 128
+        grown = seed.copy()
+        three = np.ones((3, 3), np.uint8)
+        for _ in range(max(1, int(RIM_GROW_PX * sx))):
+            nxt = ((cv2.dilate(grown.astype(np.uint8), three) > 0) & candidate) | grown
+            if (nxt == grown).all():
+                break
+            grown = nxt
+        patch = grown & ~seed
+        patch = (cv2.morphologyEx(patch.astype(np.uint8), cv2.MORPH_CLOSE,
+                                  np.ones((5, 5), np.uint8)) > 0) & candidate
+        if not patch.any():
+            continue
+        reach = max(3, int(RIM_OVERLAP_PX * sx) | 1)
+        overlap = seed & (cv2.dilate(patch.astype(np.uint8), np.ones((reach, reach), np.uint8)) > 0)
+        soft = cv2.GaussianBlur((patch | overlap).astype(np.float32), (0, 0), 1.0)
+        soft = np.clip(soft * 1.4, 0, 1) * 255.0
+        touch = cv2.dilate(patch.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        owner = int(np.argmax([(e[touch] >= 128).sum() for e in out]))
+        out[owner] = np.maximum(out[owner], soft.astype(np.uint8)).astype(edges[owner].dtype)
+    return out
+
 
 def repair_depth_bands(depth: np.ndarray, boxes, inside: np.ndarray | None = None,
                        keep: np.ndarray | None = None) -> np.ndarray:
@@ -818,6 +879,7 @@ def render_photo(src: Path, out: Path, scene_width: int = 1920, sbs_eye_width: i
     # 1.5 px feather around a depth step.
     alphas = load_mattes(mattes_dir, out.name, len(masks))
     mask_depths: list[float] = []
+    final_edges: list[np.ndarray] = []
     for index, mask in enumerate(masks, 1):
         edge = mask
         grown = mask
@@ -845,7 +907,9 @@ def render_photo(src: Path, out: Path, scene_width: int = 1920, sbs_eye_width: i
         if grown.shape != edge.shape:
             grown = cv2.resize(grown, (edge.shape[1], edge.shape[0]),
                                interpolation=cv2.INTER_LINEAR)
-        edge = np.maximum(edge, grown)
+        final_edges.append(np.maximum(edge, grown))
+    final_edges = cover_matte_rim(final_edges, scene, MATTE_REPAIRS.get(out.name))
+    for index, edge in enumerate(final_edges, 1):
         cv2.imwrite(str(out / f"mask{index}.png"), edge, [cv2.IMWRITE_PNG_COMPRESSION, 9])
         # Mean depth of each object in the SAME map the viewer warps with, so the
         # shader can move a matte rigidly (?fix=B) instead of per pixel.
