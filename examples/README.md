@@ -44,12 +44,20 @@ Full assets (scene, right eye, plate, depth, depth-bg, masks, meta) for the phot
 shipped tools could not fix. `depth.jpg` here is the **original, pre-repair** map, so each defect is
 reproducible; the deployed site already carries a repaired version for two of them.
 
+See `feedback.md` for the operator's verbatim verdicts and the measured number behind each one, and
+for the five further photos he reviewed with specific complaints (all included here).
+
 | photo | reproduces | numbers in this directory |
 |---|---|---|
 | `20250427-134006` | tusks tear at both cursor extremes; the foreground rock in the lower-left **cannot** be repaired — its depth (178.6) equals the ground beside it (176.1), so there is no edge to segment or repair | folds 8 413, bare 7 316 |
-| `20250427-150057` | worst fold count in the library | folds 46 697, bare 44 102 |
-| `20250427-150053` | second worst | folds 41 323, bare 41 280 |
+| `20250427-150057` | worst fold count in the library (deleted from the site at the operator's request, kept here as a repro) | folds 46 697, bare 44 102 |
+| `20250427-150053` | second worst (also deleted from the site) | folds 41 323, bare 41 280 |
 | `20240907-133127` | largest remaining enclosed-matte holes | holes 2 995 (mask2), folds 4 926 |
+| `20260611-152626` | "grey cuts on the right" | folds 16 624, holes 70 |
+| `20260611-152507` | "the two trees get thicker and thinner" | folds 26 767, edge-min 0.98 |
+| `20260611-152612` | "depth map is super blurry", leaves on the left | folds 22 275 |
+| `20260611-152457` | blurry depth + trees thickening | folds 31 507 |
+| `20261101-142955` | "one small cut on the middle" | folds 23 223 |
 
 Reproduce with the reviewed tools, no GPU and no render:
 
