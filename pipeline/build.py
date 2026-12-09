@@ -11,6 +11,8 @@ import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
+import cv2
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish  # noqa: E402
 from albums import (album_for, photo_id, read_exclude, read_non_sbs, read_overrides,  # noqa: E402
@@ -91,6 +93,24 @@ def reconcile_duplicates(build: Path) -> set[str]:
     return removed
 
 
+def asset_stamp(folder: Path) -> str:
+    """Cache-busting stamp for a photo's render assets.
+
+    The mask and plate files keep their names across builds and the vhost sends
+    max-age=3600, so a rebuilt matte is invisible to a browser that already has
+    the old file. The viewer appends this stamp to those URLs; it changes
+    whenever any of them is rewritten.
+    """
+    newest = 0
+    for name in ("scene.jpg", "scene-bg.jpg", "depth.jpg", "depth-bg.jpg"):
+        path = folder / name
+        if path.exists():
+            newest = max(newest, path.stat().st_mtime_ns)
+    for path in folder.glob("mask*.png"):
+        newest = max(newest, path.stat().st_mtime_ns)
+    return format(newest, "x")[-10:]
+
+
 def covers_for(existing: list[dict], pins: dict[str, str] | None = None,
                scores: dict | None = None, gates: dict | None = None) -> dict[str, str]:
     """One cover per album with rows; shared policy, gate-aware."""
@@ -132,7 +152,9 @@ def jobs(source: Path, shots: Path, depth_dir: Path | None,
         # its album is otherwise private (mixed albums, admin moves).
         if private and album in private and not (explicit and pid in explicit):
             continue
-        if only and album not in only:
+        # --only-albums builds a subset, but a photo explicitly present in this
+        # tree stays there (mixed album, admin move): the tree is the state.
+        if only and album not in only and not (explicit and pid in explicit):
             continue
         depth = None
         if depth_dir is not None:
@@ -144,11 +166,13 @@ def jobs(source: Path, shots: Path, depth_dir: Path | None,
     return rows
 
 
-def run_one(job: tuple[Path, Path, Path | None]) -> dict:
+def run_one(job: tuple[Path, Path, Path | None], plates_dir: Path | None = None,
+            mattes_dir: Path | None = None) -> dict:
     src, out, depth = job
     pid = out.name
     try:
-        meta = render_photo(src, out, depth_source=depth)
+        meta = render_photo(src, out, depth_source=depth, plates_dir=plates_dir,
+                            mattes_dir=mattes_dir)
         return {"id": pid, "ok": True, **meta}
     except NotStereo as exc:
         shutil.rmtree(out, ignore_errors=True)
@@ -156,6 +180,13 @@ def run_one(job: tuple[Path, Path, Path | None]) -> dict:
     except Exception as exc:  # a stereo pair whose depth failed must not sink the batch
         meta = render_fallback(src, out)
         return {"id": pid, "ok": False, "error": str(exc), **meta}
+
+
+def _init_worker() -> None:
+    """One photo per worker, one thread per worker: OpenCV's own pool would
+    otherwise spawn a thread per core in every process (12 workers on 18 cores
+    ran the whole box at load 80)."""
+    cv2.setNumThreads(1)
 
 
 def main() -> None:
@@ -166,6 +197,10 @@ def main() -> None:
     ap.add_argument("--force", action="store_true", help="re-render photos that already have assets")
     ap.add_argument("--depth-dir", default=None,
                     help="folder of dav2_<id>.png depth maps; without it SGBM is computed")
+    ap.add_argument("--plates-dir", default=None,
+                    help="folder of <id>/scene-bg.jpg + depth-bg.jpg LaMa plates (Telea otherwise)")
+    ap.add_argument("--mattes-dir", default=None,
+                    help="folder of <id>/alpha1..N.png GPU alpha mattes (depth feather otherwise)")
     ap.add_argument("--album-slug", default=None,
                     help="force every photo into this album (private builds, e.g. vwa)")
     ap.add_argument("--only-albums", default=None,
@@ -215,8 +250,10 @@ def main() -> None:
     print(f"{len(todo)} photo(s) to render", flush=True)
 
     results = []
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(run_one, j) for j in todo]
+    plates_dir = Path(args.plates_dir) if args.plates_dir else None
+    mattes_dir = Path(args.mattes_dir) if args.mattes_dir else None
+    with ProcessPoolExecutor(max_workers=args.workers, initializer=_init_worker) as pool:
+        futures = [pool.submit(run_one, j, plates_dir, mattes_dir) for j in todo]
         for done, fut in enumerate(as_completed(futures), 1):
             row = fut.result()
             results.append(row)
@@ -238,7 +275,8 @@ def main() -> None:
             meta = json.loads(meta_file.read_text())
             existing.append({"id": out.name,
                              "album": args.album_slug or overrides.get(out.name) or album_for(out.name),
-                             "ok": meta.get("depth", True) is not False, **meta})
+                             "ok": meta.get("depth", True) is not False,
+                             "v": asset_stamp(out), **meta})
         elif out.is_dir():
             existing.append({"id": out.name, "ok": False})
     existing.sort(key=lambda r: r["id"])

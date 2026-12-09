@@ -1,11 +1,31 @@
-<div id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Foto-Vorschau">
-  <button type="button" class="lightbox-close">Schließen</button>
-  <button type="button" class="lightbox-depth" id="lightbox-depth" aria-pressed="false">Tiefenproblem melden</button>
-  <button type="button" class="lightbox-visibility" id="lightbox-visibility">Privat</button>
-  <button type="button" class="lightbox-nav prev" aria-label="Vorheriges Foto">‹</button>
-  <iframe id="lightbox-frame" title="Foto-Vorschau" src="about:blank"></iframe>
-  <button type="button" class="lightbox-nav next" aria-label="Nächstes Foto">›</button>
-  <p id="lightbox-caption" aria-live="polite"></p>
+<div id="lightbox" hidden role="dialog" aria-modal="true" aria-label="3D-Prüfansicht">
+  <div class="lb-bar">
+    <div class="lb-info">
+      <strong id="lightbox-caption"></strong>
+      <span class="vis" id="lightbox-vis"></span>
+      <span class="muted small" id="lightbox-meta"></span>
+      <span class="muted small" id="lightbox-pos"></span>
+    </div>
+    <div class="lb-actions">
+      <button type="button" id="lightbox-visibility" title="Taste V">Privat stellen</button>
+      <button type="button" id="lightbox-depth" aria-pressed="false" title="Taste T">⚠ Tiefenproblem melden</button>
+      <button type="button" id="lightbox-reflection" aria-pressed="false" title="Taste R">⚠ Reflexion melden</button>
+      <button type="button" class="lightbox-close ghost" title="Esc">Schließen ✕</button>
+    </div>
+  </div>
+  <form class="lb-note" id="lightbox-note" hidden>
+    <label class="small" for="lightbox-note-input">Was stimmt mit der Tiefe nicht?</label>
+    <input id="lightbox-note-input" type="text" maxlength="500" placeholder="z.B. Halo am Rand, Hintergrund springt vor">
+    <button type="submit" class="primary small">Markieren</button>
+    <button type="button" class="ghost small" id="lightbox-note-cancel">Abbrechen</button>
+  </form>
+  <div class="lb-stage">
+    <button type="button" class="lightbox-nav prev" aria-label="Vorheriges Foto">‹</button>
+    <iframe id="lightbox-frame" title="Foto-Vorschau" src="about:blank"></iframe>
+    <button type="button" class="lightbox-nav next" aria-label="Nächstes Foto">›</button>
+  </div>
+  <p class="lb-keys"><kbd>←</kbd> <kbd>→</kbd> blättern · <kbd>V</kbd> öffentlich/privat ·
+    <kbd>T</kbd> Tiefenproblem · <kbd>R</kbd> Reflexion · <kbd>Esc</kbd> schließen · im Bild: Maus bewegen für 2.5D</p>
 </div>
 
 <script>
@@ -13,10 +33,16 @@
   const box = document.getElementById("lightbox");
   const frame = document.getElementById("lightbox-frame");
   const caption = document.getElementById("lightbox-caption");
+  const meta = document.getElementById("lightbox-meta");
+  const pos = document.getElementById("lightbox-pos");
+  const vis = document.getElementById("lightbox-vis");
   const closeButton = box.querySelector(".lightbox-close");
   const depthButton = document.getElementById("lightbox-depth");
+  const reflectionButton = document.getElementById("lightbox-reflection");
   const visibilityButton = document.getElementById("lightbox-visibility");
-  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+  const noteForm = document.getElementById("lightbox-note");
+  const noteInput = document.getElementById("lightbox-note-input");
+  const noteCancel = document.getElementById("lightbox-note-cancel");
   const prevButton = box.querySelector(".lightbox-nav.prev");
   const nextButton = box.querySelector(".lightbox-nav.next");
   let tiles = [];
@@ -34,35 +60,89 @@
     button.dataset.depthFlag = flagged ? "1" : "0";
     if (note !== undefined) button.dataset.depthNote = note;
     const tile = button.closest(".tile");
-    const badge = tile ? tile.querySelector(".depth-badge") : null;
-    if (badge) badge.hidden = !flagged;
+    if (tile) {
+      tile.dataset.depthFlag = flagged ? "1" : "0";
+      const badge = tile.querySelector(".depth-badge");
+      if (badge) badge.hidden = !flagged;
+      const text = tile.querySelector(".depth-note");
+      if (text && note !== undefined) {
+        text.textContent = flagged ? note : "";
+        text.hidden = !(flagged && note);
+      }
+      document.dispatchEvent(new CustomEvent("rp:tiles-changed"));
+    }
     if (button !== tiles[index]) return;
-    depthButton.textContent = flagged ? "✓ Tiefenproblem (zurücknehmen)" : "Tiefenproblem melden";
+    depthButton.textContent = flagged ? "✓ Tiefenproblem markiert" : "⚠ Tiefenproblem melden";
+    depthButton.title = flagged ? "Klicken, um als behoben zu markieren (Taste T)" : "Taste T";
     depthButton.setAttribute("aria-pressed", flagged ? "true" : "false");
   }
 
-  function setDepthState(flagged, note) {
+  function applyReflection(button, flagged) {
+    button.dataset.reflection = flagged ? "1" : "0";
+    const tile = button.closest(".tile");
+    if (tile) {
+      tile.dataset.reflection = flagged ? "1" : "0";
+      const badge = tile.querySelector(".reflection-badge");
+      if (badge) badge.hidden = !flagged;
+      document.dispatchEvent(new CustomEvent("rp:tiles-changed"));
+    }
+    if (button !== tiles[index]) return;
+    reflectionButton.textContent = flagged ? "✓ Reflexion markiert" : "⚠ Reflexion melden";
+    reflectionButton.title = flagged ? "Klicken, um die Markierung zu entfernen (Taste R)" : "Taste R";
+    reflectionButton.setAttribute("aria-pressed", flagged ? "true" : "false");
+  }
+
+  function toggleReflection() {
     const button = tiles[index];
-    if (button) applyDepth(button, flagged, note);
+    if (!button) return;
+    const action = button.dataset.reflection === "1" ? "clear" : "flag";
+    const body = new FormData();
+    body.set("csrf", RP.csrf);
+    body.set("id", button.dataset.id);
+    body.set("action", action);
+    reflectionButton.disabled = true;
+    fetch("/admin/reflection/flag", {
+      method: "POST", body: body, headers: {"X-Requested-With": "fetch"}
+    }).then(function (response) {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json();
+    }).then(function (data) {
+      applyReflection(button, data.flagged);
+    }).catch(function (error) {
+      window.alert("Reflexion konnte nicht gespeichert werden: " + error.message);
+    }).finally(function () {
+      reflectionButton.disabled = false;
+    });
   }
 
   function setVisibilityState(button) {
-    const isPublic = button && button.dataset.tree === "public";
-    visibilityButton.textContent = isPublic ? "Privat" : "Öffentlich";
-    visibilityButton.title = isPublic ? "Foto von randompics.de nehmen" : "Foto veröffentlichen";
-    visibilityButton.dataset.mode = isPublic ? "private" : "public";
-    visibilityButton.setAttribute("aria-label",
-      isPublic ? "Foto privat stellen" : "Foto öffentlich stellen");
+    const tree = button ? button.dataset.tree : "";
+    const isPublic = tree === "public";
+    visibilityButton.textContent = isPublic ? "Privat stellen" : "Veröffentlichen";
+    visibilityButton.title = (isPublic ? "Foto von randompics.de nehmen" : "Foto veröffentlichen") + " (Taste V)";
+    vis.className = "vis " + tree;
+    vis.textContent = isPublic ? "● öffentlich" : "● privat";
+  }
+
+  function hideNote() {
+    noteForm.hidden = true;
   }
 
   function openAt(nextIndex) {
     if (!tiles.length) return;
+    hideNote();
     index = (nextIndex + tiles.length) % tiles.length;
     const button = tiles[index];
     frame.src = "/admin/preview/" + button.dataset.tree + "/" + button.dataset.id;
     caption.textContent = button.dataset.caption || button.dataset.id;
-    setDepthState(button.dataset.depthFlag === "1", button.dataset.depthNote || "");
+    meta.textContent = button.dataset.meta || "";
+    pos.textContent = (index + 1) + " / " + tiles.length;
+    applyDepth(button, button.dataset.depthFlag === "1");
+    applyReflection(button, button.dataset.reflection === "1");
     setVisibilityState(button);
+    const tile = button.closest(".tile");
+    visibilityButton.hidden = !(tile && tile.querySelector("form[data-photo-visibility]"));
+    prevButton.hidden = nextButton.hidden = tiles.length < 2;
   }
 
   function open(button) {
@@ -77,29 +157,19 @@
   function close() {
     if (box.hidden) return;
     box.hidden = true;
+    hideNote();
     frame.src = "about:blank";
     caption.textContent = "";
     document.body.classList.remove("modal-open");
     if (lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
   }
 
-  async function toggleDepth() {
-    const button = tiles[index];
-    if (!button) return;
-    const flagged = button.dataset.depthFlag === "1";
-    let note = button.dataset.depthNote || "";
-    if (flagged) {
-      if (!window.confirm("Tiefenproblem als behoben markieren?")) return;
-    } else {
-      const entered = window.prompt("Was ist mit der Tiefenkarte falsch? (optional)", note);
-      if (entered === null) return;
-      note = entered.trim();
-    }
+  async function saveDepth(button, flagged, note) {
     const body = new FormData();
-    body.set("csrf", csrfMeta ? csrfMeta.content : "");
+    body.set("csrf", RP.csrf);
     body.set("id", button.dataset.id);
-    body.set("action", flagged ? "clear" : "flag");
-    body.set("note", note);
+    body.set("action", flagged ? "flag" : "clear");
+    body.set("note", note || "");
     depthButton.disabled = true;
     try {
       const response = await fetch("/admin/depth/flag", {
@@ -110,62 +180,80 @@
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
       applyDepth(button, data.flagged, data.note || "");
+      hideNote();
     } catch (error) {
-      window.alert("Tiefenproblem konnte nicht gespeichert werden.");
+      window.alert("Tiefenproblem konnte nicht gespeichert werden: " + error.message);
     } finally {
       depthButton.disabled = false;
     }
   }
 
-  async function toggleVisibility() {
+  function toggleDepth() {
     const button = tiles[index];
     if (!button) return;
-    const mode = button.dataset.mode || (button.dataset.tree === "public" ? "private" : "public");
-    const body = new FormData();
-    body.set("csrf", csrfMeta ? csrfMeta.content : "");
-    body.set("id", button.dataset.id);
-    body.set("mode", mode);
-    body.set("album", button.dataset.album || "");
-    body.set("back", "album:" + (button.dataset.album || ""));
-    visibilityButton.disabled = true;
-    try {
-      const response = await fetch("/admin/photo/visibility", {
-        method: "POST",
-        body: body,
-        headers: {"X-Requested-With": "fetch"}
-      });
-      const data = await response.json().catch(function () { return {}; });
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || ("HTTP " + response.status));
+    if (button.dataset.depthFlag === "1") {
+      if (window.confirm("Tiefenproblem als behoben markieren? Die Notiz wird entfernt.")) {
+        saveDepth(button, false, "");
       }
+      return;
+    }
+    noteForm.hidden = false;
+    noteInput.value = button.dataset.depthNote || "";
+    noteInput.focus();
+  }
+
+  noteForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    const button = tiles[index];
+    if (button) saveDepth(button, true, noteInput.value.trim());
+  });
+  noteCancel.addEventListener("click", function () {
+    hideNote();
+    depthButton.focus();
+  });
+
+  function toggleVisibility() {
+    const button = tiles[index];
+    if (!button || visibilityButton.hidden || visibilityButton.disabled) return;
+    const mode = button.dataset.tree === "public" ? "private" : "public";
+    visibilityButton.disabled = true;
+    visibilityButton.textContent = mode === "public" ? "Wird öffentlich …" : "Wird privat …";
+    RP.postVisibility(button.dataset.id, mode, button.dataset.album).then(function (data) {
       if (data.cover_changed) {
+        RP.saveScroll();
         window.location.reload();
         return;
       }
-      const tree = data.tree;
-      button.dataset.tree = tree;
-      const tile = button.closest(".tile");
-      if (tile) {
-        tile.dataset.tree = tree;
-        const form = tile.querySelector("form[data-photo-visibility]");
-        if (form) {
-          const modeInput = form.querySelector('input[name="mode"]');
-          const submit = form.querySelector('button[type="submit"]');
-          if (modeInput) modeInput.value = tree === "public" ? "private" : "public";
-          if (submit) submit.textContent = tree === "public" ? "Privat" : "Öffentlich";
-        }
-      }
-      setVisibilityState(button);
+      RP.applyTree(button.closest(".tile"), data.tree);
+      RP.updateAlbumSummary(data.album);
+      // Same photo, new tree: reload the preview from its new location.
       openAt(index);
       if (data.deploy_ok === false) {
-        window.alert("Sichtbarkeit geändert, Deploy-Fehler: " + (data.message || "unbekannt"));
+        window.alert("Sichtbarkeit geändert, aber Deploy-Fehler: " + (data.message || "unbekannt"));
       }
-    } catch (error) {
+    }).catch(function (error) {
+      setVisibilityState(button);
       window.alert("Sichtbarkeit konnte nicht geändert werden: " + error.message);
-    } finally {
+    }).finally(function () {
       visibilityButton.disabled = false;
-    }
+    });
   }
+
+  function handleKey(key, event) {
+    if (key === "Escape") {
+      if (!noteForm.hidden) { hideNote(); depthButton.focus(); }
+      else close();
+      return true;
+    }
+    if (key === "ArrowLeft") { openAt(index - 1); return true; }
+    if (key === "ArrowRight") { openAt(index + 1); return true; }
+    if (key === "v" || key === "V") { toggleVisibility(); return true; }
+    if (key === "t" || key === "T") { toggleDepth(); return true; }
+    if (key === "r" || key === "R") { toggleReflection(); return true; }
+    return false;
+  }
+
+  reflectionButton.addEventListener("click", toggleReflection);
 
   document.addEventListener("click", function (event) {
     const thumb = event.target.closest(".thumb");
@@ -174,7 +262,8 @@
       open(thumb);
       return;
     }
-    if (event.target === box || event.target.closest(".lightbox-close")) close();
+    if (event.target.closest(".lightbox-close") ||
+        (event.target.classList && event.target.classList.contains("lb-stage"))) close();
   });
 
   depthButton.addEventListener("click", toggleDepth);
@@ -184,17 +273,12 @@
 
   document.addEventListener("keydown", function (event) {
     if (box.hidden) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close();
-    } else if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      openAt(index - 1);
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      openAt(index + 1);
-    } else if (event.key === "Tab") {
-      const focusables = [closeButton, depthButton, visibilityButton, prevButton, nextButton];
+    const typing = event.target === noteInput;
+    if (typing && event.key !== "Escape") return;
+    if (event.key === "Tab") {
+      const focusables = Array.from(box.querySelectorAll("button, input, iframe")).filter(function (node) {
+        return !node.hidden && !node.closest("[hidden]") && !node.disabled;
+      });
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       if (event.shiftKey && document.activeElement === first) {
@@ -204,7 +288,10 @@
         event.preventDefault();
         first.focus();
       }
+      return;
     }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (handleKey(event.key, event)) event.preventDefault();
   });
 
   document.addEventListener("focusin", function (event) {
@@ -212,9 +299,10 @@
   });
 
   window.addEventListener("message", function (event) {
-    if (event.origin !== location.origin || !event.data) return;
+    if (event.origin !== location.origin || !event.data || box.hidden) return;
     if (event.data.type === "rp-close") close();
     if (event.data.type === "rp-nav") openAt(index + (event.data.dir > 0 ? 1 : -1));
+    if (event.data.type === "rp-key" && typeof event.data.key === "string") handleKey(event.data.key);
   });
 })();
 </script>

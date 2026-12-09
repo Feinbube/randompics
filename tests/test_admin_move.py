@@ -31,7 +31,13 @@ class MoveRouteTest(unittest.TestCase):
             session["auth"] = True
             session["csrf"] = "token"
         self.choices = [{"slug": "ziel", "label": "Ziel", "is_private": False, "mixed": False}]
+        # Never let a cover-failure path unlink the real build/covers: the route
+        # deletes REPO/build/covers when covers.py fails, and these tests force
+        # that failure on purpose.
+        self.repo = tempfile.TemporaryDirectory()
+        (Path(self.repo.name) / "build" / "covers").mkdir(parents=True)
         self.patches = [
+            mock.patch.object(app, "REPO", Path(self.repo.name)),
             mock.patch.object(app, "album_choices", return_value=self.choices),
             mock.patch.object(app.library, "move_photos",
                               return_value={"public_touched": True}),
@@ -42,6 +48,7 @@ class MoveRouteTest(unittest.TestCase):
     def tearDown(self):
         for patcher in reversed(self.patches):
             patcher.stop()
+        self.repo.cleanup()
 
     def post(self):
         return self.client.post(

@@ -1,0 +1,19 @@
+{% set counts = nav_counts() %}
+<header class="top">
+  <a class="brand" href="/admin/"><span class="brand-glyph" aria-hidden="true"><i></i><i></i></span>randompics <span class="muted">Verwaltung</span></a>
+  <nav class="nav" aria-label="Bereiche">
+    <a href="/admin/"{% if nav == 'albums' %} aria-current="page"{% endif %}>Alben</a>
+    <a href="/admin/duplicates"{% if nav == 'similar' %} aria-current="page"{% endif %}
+       title="Ähnliche Fotos und Duplikate prüfen">Ähnliche{% if counts.duplicates %} <span class="count">{{ counts.duplicates }}</span>{% endif %}</a>
+    <a href="/admin/depth"{% if nav == 'depth' %} aria-current="page"{% endif %}
+       title="Markierte Tiefenprobleme und Fotos ohne Tiefenbild">Tiefe{% if counts.depth %} <span class="count warn">{{ counts.depth }}</span>{% endif %}</a>
+  </nav>
+  <div class="top-actions">
+    <a href="https://randompics.de/" target="_blank" rel="noopener">Website ↗</a>
+    <span class="muted small" title="Angemeldet">{{ user }}</span>
+    <form method="post" action="/admin/logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="ghost small">Abmelden</button>
+    </form>
+  </div>
+</header>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>3D fullscreen viewer · randompics.de</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #img { display: block; width: 100%; height: 100%; object-fit: contain; }
+    #go { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+          padding: .7rem 1.2rem; border: 1px solid #fff; border-radius: 999px; background: rgba(0,0,0,.72);
+          color: #fff; font: 600 15px/1 system-ui, sans-serif; cursor: pointer; }
+    #go[hidden] { display: none; }
+    #msg { position: fixed; left: 1rem; right: 1rem; top: max(12px, env(safe-area-inset-top)); margin: 0;
+           color: #ddd; font: 13px/1.4 system-ui, sans-serif; text-align: center; opacity: .8; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <img id="img" alt="SBS test image">
+  <button id="go" type="button">Fullscreen</button>
+  <p id="msg"></p>
+  <script>
+    const img = document.getElementById("img");
+    const go = document.getElementById("go");
+    const msg = document.getElementById("msg");
+    const allowed = /^[a-z0-9._-]+\.jpg$/i;
+    const requested = new URLSearchParams(location.search).get("src") || "beam-sbs-2400x1080.jpg";
+    const src = allowed.test(requested) ? requested : "beam-sbs-2400x1080.jpg";
+    img.src = src;
+
+    async function goFullscreen() {
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+        try { await screen.orientation.lock("landscape"); } catch (_) {}
+        go.hidden = true;
+        msg.textContent = "";
+      } catch (err) {
+        msg.textContent = "Fullscreen blocked by the browser. Use the browser menu or open this page from the home screen.";
+      }
+    }
+
+    go.addEventListener("click", goFullscreen);
+    img.addEventListener("click", () => { if (!document.fullscreenElement) goFullscreen(); });
+    document.addEventListener("fullscreenchange", () => { go.hidden = !!document.fullscreenElement; });
+  </script>
+</body>
+</html>

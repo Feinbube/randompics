@@ -7,17 +7,17 @@
 {% macro upload_form(albums, csrf, current=None) -%}
   {% set suffix = current.slug if current else 'all' %}
   <form method="post" action="/admin/upload" enctype="multipart/form-data"
-        class="upload-form" data-upload>
+        class="form-grid" data-upload>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if current %}
       <input type="hidden" name="album" value="{{ current.slug }}">
       <div class="field">
-        <span class="field-label muted">Album</span>
+        <span class="field-label">Album</span>
         <strong>{{ current.label }}</strong>
       </div>
     {% else %}
       <div class="field">
-        <label class="muted" for="up-album">Album</label>
+        <label for="up-album">Album</label>
         <select id="up-album" name="album">
           {% for album in albums %}
           <option value="{{ album.slug }}">{{ album.label }}{% if album.is_private %} (privat){% endif %}{% if album.mixed %} (gemischt){% endif %}</option>
@@ -26,32 +26,39 @@
       </div>
     {% endif %}
     <div class="field">
-      <label class="muted" for="up-visibility-{{ suffix }}">Sichtbarkeit</label>
+      <label for="up-visibility-{{ suffix }}">Sichtbarkeit</label>
       <select id="up-visibility-{{ suffix }}" name="visibility">
-        <option value="auto" selected>wie Album</option>
+        <option value="auto" selected>wie Album{% if current %} ({{ 'privat' if current.is_private or current.mixed else 'öffentlich' }}){% endif %}</option>
         <option value="private">privat</option>
         <option value="public">öffentlich</option>
       </select>
     </div>
-    <div class="field field-wide">
-      <label class="muted" for="up-files-{{ suffix }}">Dateien</label>
+    <label class="dropzone" style="grid-column:1 / -1" for="up-files-{{ suffix }}">
       <input id="up-files-{{ suffix }}" type="file" name="files" accept="image/jpeg" multiple required>
+      <strong>SBS-JPEGs hierher ziehen</strong>
+      <span class="muted small">oder klicken, um Dateien auszuwählen</span>
+      <span class="files" data-upload-files></span>
+    </label>
+    <div class="form-actions">
+      <p class="upload-status" data-upload-status>Nur Side-by-Side-JPEGs · 2–5 s Rendern pro Bild.</p>
+      <button type="button" class="ghost" data-close-dialog>Abbrechen</button>
+      <button type="submit" class="primary">Hochladen &amp; rendern</button>
     </div>
-    <button type="submit">Hochladen &amp; rendern</button>
-    <p class="upload-status muted" data-upload-status>Nur SBS-JPEGs (Side-by-Side); 2–5 s pro Bild. „wie Album“ ist bei privaten und gemischten Alben privat.</p>
   </form>
 {%- endmacro %}
 
 {% macro photo_thumb(photo, album_label=None, album_slug=None) -%}
   {% set depth_flag = photo.depth_issue|default(false) %}
+  {% set composite = photo.score.get('composite') if photo.score else none %}
   <button type="button" class="thumb" data-tree="{{ photo.tree }}" data-id="{{ photo.id }}"
           data-album="{{ album_slug|default('') }}"
           data-depth-flag="{{ '1' if depth_flag else '0' }}"
           data-depth-note="{{ photo.depth_note|default('') }}"
-          data-caption="{{ photo.stamp or photo.id }}{% if album_label %} · {{ album_label }}{% endif %}{% if depth_flag %} · Tiefenproblem{% endif %}"
+          data-caption="{{ photo.stamp or photo.id }}"
+          data-meta="{% if album_label %}{{ album_label }}{% endif %}{% if composite is not none %}{% if album_label %} · {% endif %}Score {{ '%.2f'|format(composite) }}{% endif %}"
           aria-label="Vorschau {{ photo.stamp or photo.id }}{% if album_label %} aus {{ album_label }}{% endif %}">
     <img src="/admin/media/{{ photo.tree }}/{{ photo.id }}/thumb.jpg" alt=""
-         loading="lazy" width="480" height="360">
+         loading="lazy" decoding="async" width="480" height="360">
   </button>
 {%- endmacro %}
 
@@ -61,72 +68,101 @@
   {% set composite = photo.score.get('composite') if photo.score else none %}
   {% set similarity = photo.score.get('similarity') if photo.score else none %}
   {% set depth_flag = photo.depth_issue|default(false) %}
-  <figure class="tile"
+  {% set people_flag = photo.people|default(false) %}
+  {% set near_flag = photo.near|default(false) %}
+  {% set blur_flag = photo.blur|default(false) %}
+  {% set copy_flag = photo.dup_copy|default(false) %}
+  {% set reflection_flag = photo.reflection|default(false) %}
+  {% set below = gate and composite is not none and composite < gate %}
+  <figure class="tile{% if below %} below-gate{% endif %}"
           data-tree="{{ photo.tree }}"
-          data-search="{{ (photo.id ~ ' ' ~ (photo.stamp or '') ~ ' ' ~ (album_label or ''))|lower }}{% if depth_flag %} tiefenproblem{% endif %}"
+          data-id="{{ photo.id }}"
+          data-search="{{ (photo.id ~ ' ' ~ (photo.stamp or '') ~ ' ' ~ (album_label or ''))|lower }}{% if depth_flag %} tiefenproblem{% endif %}{% if people_flag %} personen menschen gesichter{% endif %}{% if near_flag %} zu nah nahe{% endif %}{% if blur_flag %} unscharf verwackelt{% endif %}{% if copy_flag %} kopie duplikat{% endif %}{% if reflection_flag %} reflexion spiegelung{% endif %}"
           data-score="{{ composite if composite is not none else '' }}"
           data-similarity="{{ similarity if similarity is not none else '' }}"
+          data-depth-flag="{{ '1' if depth_flag else '0' }}"
+          data-people="{{ '1' if people_flag else '0' }}"
+          data-near="{{ '1' if near_flag else '0' }}"
+          data-blur="{{ '1' if blur_flag else '0' }}"
+          data-dup-copy="{{ '1' if copy_flag else '0' }}"
+          data-reflection="{{ '1' if reflection_flag else '0' }}"
           data-stamp="{{ photo.id }}">
-    {{ photo_thumb(photo, album_label, album_slug) }}
-    <figcaption class="meta">
+    <div class="tile-media">
+      {{ photo_thumb(photo, album_label, album_slug) }}
       {% if allow_move %}
-      <label class="pick">
-        <input type="checkbox" form="move-form" name="ids" value="{{ photo.id }}"
-               aria-label="Foto {{ photo.stamp or photo.id }} zum Verschieben auswählen">
-        <span>auswählen</span>
+      <label class="pick" title="Auswählen (Umschalt-Klick wählt einen Bereich)">
+        <input type="checkbox" form="bulk-form" name="ids" value="{{ photo.id }}"
+               aria-label="Foto {{ photo.stamp or photo.id }} auswählen">
       </label>
       {% endif %}
-      <span class="score" title="{{ photo.id }}">
-        {{ photo.stamp or photo.id }}
-        {% if label %}<br><strong>{{ label }}</strong>{% endif %}
-        {% if album_label %}<br><span class="muted">{{ album_label }}</span>{% endif %}
+      <span class="vis-chip" aria-hidden="true"></span>
+      <span class="flags">
         {% if cover_id and photo.id == cover_id %}<span class="cover-badge">COVER</span>{% endif %}
-        <span class="depth-badge"{% if not depth_flag %} hidden{% endif %}>⚠ Tiefenproblem</span>
-        {% if composite is not none %}
-          <br>Score {{ '%.2f'|format(composite) }}/5
-          {% if similarity is not none and show_similarity %}<br>Ähnl. {{ '%.1f'|format(similarity * 100) }} %{% endif %}
-          {% if gate and composite < gate %}<br><span class="weak">unter Gate</span>{% endif %}
-        {% endif %}
+        <span class="people-badge"{% if not people_flag %} hidden{% endif %}>Person</span>
+        <span class="near-badge"{% if not near_flag %} hidden{% endif %}>zu nah</span>
+        <span class="near-badge"{% if not blur_flag %} hidden{% endif %}>unscharf</span>
+        <span class="gate-badge"{% if not copy_flag %} hidden{% endif %}>Kopie</span>
+        <span class="near-badge reflection-badge"{% if not reflection_flag %} hidden{% endif %}>Reflexion</span>
+        <span class="depth-badge"{% if not depth_flag %} hidden{% endif %}>⚠ Tiefe</span>
+        <span class="gate-badge"{% if not below %} hidden{% endif %}>unter Gate</span>
       </span>
-      {% if allow_visibility or allow_delete %}
+    </div>
+    <figcaption class="meta">
+      <div class="meta-row">
+        <span class="stamp" title="{{ photo.id }}">{{ photo.stamp or photo.id }}</span>
+        {% if label %}<strong class="rec{% if label == 'behalten' %} keep{% elif label == 'schwächer' %} weak-rec{% endif %}">{{ label }}</strong>{% endif %}
+      </div>
+      {% if album_label %}<span class="muted">{{ album_label }}</span>{% endif %}
+      {% if composite is not none %}
+        <div class="scorebar{% if composite < 2 %} lo{% elif composite >= 3.5 %} hi{% endif %}"
+             title="Score {{ '%.2f'|format(composite) }} von 5"><span style="--v:{{ (composite / 5 * 100)|round(1) }}%"></span></div>
+        <div class="meta-row score">
+          <span>Score {{ '%.2f'|format(composite) }}/5</span>
+          {% if similarity is not none and show_similarity %}<span title="Ähnlichkeit zum ähnlichsten Foto">Ähnl. {{ '%.1f'|format(similarity * 100) }} %</span>{% endif %}
+        </div>
+      {% else %}
+        <span class="score">noch kein Score</span>
+      {% endif %}
+      <p class="depth-note"{% if not photo.depth_note|default('') %} hidden{% endif %}>{{ photo.depth_note|default('') }}</p>
+      {% if allow_visibility or allow_delete or allow_cover %}
       <div class="tile-actions">
-        {% if allow_cover and photo.tree == 'public' %}
-          {% if photo.id == cover_id %}
-            <span class="cover-current">Cover ✓</span>
-          {% else %}
-            <form method="post" action="/admin/cover">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="id" value="{{ photo.id }}">
-              <input type="hidden" name="album" value="{{ album_slug }}">
-              <input type="hidden" name="back" value="{{ back }}">
-              <button type="submit">Als Cover</button>
-            </form>
-          {% endif %}
-        {% endif %}
         {% if allow_visibility %}
         <form method="post" action="/admin/photo/visibility" data-photo-visibility
-              {% if photo.tree == 'public' %}title="Foto von randompics.de nehmen; bestehende Links bleiben unverändert."{% endif %}>
+              title="{{ 'Foto von randompics.de nehmen; bestehende Links bleiben unverändert.' if photo.tree == 'public' else 'Foto auf randompics.de veröffentlichen.' }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="id" value="{{ photo.id }}">
           <input type="hidden" name="album" value="{{ album_slug }}">
           <input type="hidden" name="back" value="{{ back }}">
           {% if photo.tree == 'public' %}
             <input type="hidden" name="mode" value="private">
-            <button type="submit">Privat</button>
+            <button type="submit">Privat stellen</button>
           {% else %}
             <input type="hidden" name="mode" value="public">
-            <button type="submit">Öffentlich</button>
+            <button type="submit">Veröffentlichen</button>
           {% endif %}
         </form>
         {% endif %}
+        {% if allow_cover and photo.tree == 'public' %}
+          {% if photo.id == cover_id %}
+            <span class="cover-current" title="Dieses Foto ist das Album-Cover">Cover ✓</span>
+          {% else %}
+            <form method="post" action="/admin/cover">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="id" value="{{ photo.id }}">
+              <input type="hidden" name="album" value="{{ album_slug }}">
+              <input type="hidden" name="back" value="{{ back }}">
+              <button type="submit" class="ghost" title="Als Album-Cover auf randompics.de verwenden">Als Cover</button>
+            </form>
+          {% endif %}
+        {% endif %}
         {% if allow_delete %}
-        <form method="post" action="/admin/remove"
-              data-confirm="{{ photo.id }} endgültig löschen? Render-Datei, Original in source/Valencia, Score und Kopien in Links werden entfernt — nicht wiederherstellbar.">
+        <form method="post" action="/admin/remove" class="push"
+              data-confirm="{{ photo.stamp or photo.id }} endgültig löschen? Render-Dateien, Original in source/, Score und Kopien in Links werden entfernt — nicht wiederherstellbar.">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="id" value="{{ photo.id }}">
           <input type="hidden" name="album" value="{{ album_slug }}">
           <input type="hidden" name="back" value="{{ back }}">
-          <button type="submit" class="danger">Löschen</button>
+          <button type="submit" class="danger icon" title="Endgültig löschen" aria-label="Foto {{ photo.stamp or photo.id }} löschen"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button>
         </form>
         {% endif %}
         <span class="action-status" role="status" hidden></span>
@@ -138,17 +174,25 @@
 
 {% macro depth_tile(item, csrf) -%}
   <figure class="tile depth-tile"
+          data-tree="{{ item.tree }}"
+          data-depth-flag="{{ '1' if item.manual else '0' }}"
           data-search="{{ (item.id ~ ' ' ~ item.stamp ~ ' ' ~ item.album_label ~ ' ' ~ item.note)|lower }}">
-    {{ photo_thumb(item, item.album_label) }}
-    <figcaption class="meta">
-      <span class="score" title="{{ item.id }}">
-        {{ item.stamp }}
-        <br><span class="muted">{{ item.album_label }}</span>
-        {% if item.manual %}<span class="depth-badge">⚠ MARKIERT</span>{% else %}<span class="depth-badge" hidden>⚠ MARKIERT</span>{% endif %}
-        {% if not item.has_depth %}<br><span class="badge depth">KEIN TIEFENBILD</span>{% endif %}
+    <div class="tile-media">
+      {{ photo_thumb(item, item.album_label, item.album_slug) }}
+      <span class="vis-chip" aria-hidden="true"></span>
+      <span class="flags">
+        <span class="depth-badge"{% if not item.manual %} hidden{% endif %}>⚠ markiert</span>
+        {% if not item.has_depth %}<span class="depth-badge">kein Tiefenbild</span>{% endif %}
+        {% if item.depth_source == 'sgbm' %}<span class="depth-badge">SGBM</span>{% endif %}
       </span>
+    </div>
+    <figcaption class="meta">
+      <div class="meta-row">
+        <span class="stamp" title="{{ item.id }}">{{ item.stamp }}</span>
+        <a class="small" href="/admin/album/{{ item.album_slug }}">{{ item.album_label }}</a>
+      </div>
       {% if item.note %}<p class="depth-note">{{ item.note }}</p>{% endif %}
-      {% if item.updated_label %}<p class="muted depth-updated">notiert {{ item.updated_label }}</p>{% endif %}
+      {% if item.updated_label %}<span class="small">notiert {{ item.updated_label }}</span>{% endif %}
       <form method="post" action="/admin/depth/flag" class="depth-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="id" value="{{ item.id }}">
@@ -157,21 +201,20 @@
         <label class="sr-only" for="note-{{ item.id }}">Notiz zum Tiefenproblem</label>
         <input id="note-{{ item.id }}" type="text" name="note" value="{{ item.note }}"
                maxlength="500" placeholder="Was ist falsch? z.B. Halo am Rand">
-        <button type="submit">Notiz speichern</button>
+        <button type="submit" class="small">{{ 'Speichern' if item.manual else 'Markieren' }}</button>
       </form>
+      {% if item.manual %}
       <div class="tile-actions">
-        {% if item.manual %}
         <form method="post" action="/admin/depth/flag"
-              data-confirm="{{ item.id }} {{ 'als behoben markieren? Die Notiz wird entfernt.' if item.has_depth else 'Markierung entfernen? Die Notiz wird gelöscht; das Foto bleibt ohne Tiefenbild in der Liste.' }}">
+              data-confirm="{{ item.stamp }} {{ 'als behoben markieren? Die Notiz wird entfernt.' if item.has_depth else 'Markierung entfernen? Die Notiz wird gelöscht; das Foto bleibt ohne Tiefenbild in der Liste.' }}">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="id" value="{{ item.id }}">
           <input type="hidden" name="action" value="clear">
           <input type="hidden" name="back" value="depth">
-          <button type="submit">{{ 'Problem behoben' if item.has_depth else 'Markierung entfernen' }}</button>
+          <button type="submit">{{ '✓ Problem behoben' if item.has_depth else 'Markierung entfernen' }}</button>
         </form>
-        {% endif %}
-        <a class="button-link" href="/admin/album/{{ item.album_slug }}">Im Album öffnen</a>
       </div>
+      {% endif %}
     </figcaption>
   </figure>
 {%- endmacro %}

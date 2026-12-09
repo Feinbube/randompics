@@ -29,6 +29,7 @@ sys.path.insert(0, str(CODE / "pipeline"))
 import library  # noqa: E402
 import publish  # noqa: E402
 import share as shares  # noqa: E402
+from cover_policy import CURATED_COVERS, choose_cover  # noqa: E402
 from security import verify_password  # noqa: E402
 from group_labels import similar_labels as _similar_labels  # noqa: E402
 
@@ -40,11 +41,14 @@ CONFIG_FILE = STATE / "admin.json"
 AUDIT_FILE = STATE / "admin-audit.log"
 DISMISS_FILE = STATE / "duplicate-ignore.json"
 DEPTH_FILE = STATE / "depth-issues.json"
+REFLECTION_FILE = STATE / "reflections.json"
+ANALYSIS_FILE = STATE / "analysis.json"
+BLUR_MIN = 200.0  # Laplacian variance at 960 px; below this a photo counts as soft
 COVERS_FILE = STATE / "covers.json"
 PHOTO_ID = re.compile(r"^\d{8}-\d{6}$")
 MEDIA_ROOTS = {"public": REPO / "build" / "photos",
                "private": REPO / "build-private" / "photos"}
-MEDIA_FILES = {"scene.jpg", "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json"}
+MEDIA_FILES = {"scene.jpg", "sbs.jpg", "sbs-raw.jpg", "depth.jpg", "thumb.jpg", "meta.json"}
 MAX_SHARE_DAYS = 365
 
 if not CONFIG_FILE.exists():
@@ -70,6 +74,7 @@ WINDOW, LIMIT = 15 * 60, 5
 UPLOAD_LOCK = threading.Lock()      # one render batch at a time
 MUTATION_LOCK = threading.Lock()    # serializes upload, visibility, removal and album moves
 DEPTH_LOCK = threading.Lock()       # one read-modify-write of depth marks at a time
+REFLECTION_LOCK = threading.Lock()  # same for manually marked glass reflections
 COVER_LOCK = threading.Lock()       # one read-modify-write of cover pins at a time
 
 
@@ -180,6 +185,31 @@ def back_url(default: str | None = None) -> str:
     return default
 
 
+def load_analysis() -> dict[str, dict]:
+    """Flags from pipeline/analyze.py: faces present, content too close."""
+    try:
+        data = json.loads(ANALYSIS_FILE.read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    photos = data.get("photos", {}) if isinstance(data, dict) else {}
+    if not isinstance(photos, dict):
+        return {}
+    clean: dict[str, dict] = {}
+    for pid, value in photos.items():
+        if not PHOTO_ID.match(str(pid)) or not isinstance(value, dict):
+            continue
+        faces = value.get("faces") or {}
+        near = value.get("near") or {}
+        clean[str(pid)] = {
+            "people": bool(isinstance(faces, dict) and faces.get("count")),
+            "faces": int(faces.get("count") or 0) if isinstance(faces, dict) else 0,
+            "near": bool(isinstance(near, dict) and near.get("too_close")),
+            "near_p95": float(near.get("p95") or 0) if isinstance(near, dict) else 0.0,
+            "blur": float(value.get("blur") or 0),
+        }
+    return clean
+
+
 def load_depth_issues() -> dict[str, dict]:
     try:
         data = json.loads(DEPTH_FILE.read_text())
@@ -211,6 +241,24 @@ def save_depth_issues(issues: dict[str, dict]) -> None:
     tmp.replace(DEPTH_FILE)
 
 
+def load_reflections() -> set[str]:
+    """Photos a human marked as spoiled by glass reflections."""
+    try:
+        raw = json.loads(REFLECTION_FILE.read_text())
+    except (OSError, ValueError, TypeError):
+        return set()
+    photos = raw.get("photos", []) if isinstance(raw, dict) else []
+    return {str(pid) for pid in photos if PHOTO_ID.match(str(pid))}
+
+
+def save_reflections(ids: set[str]) -> None:
+    REFLECTION_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = REFLECTION_FILE.with_name(f".{REFLECTION_FILE.name}.{secrets.token_hex(4)}.tmp")
+    tmp.write_text(json.dumps({"photos": sorted(ids)}, indent=1) + "\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(REFLECTION_FILE)
+
+
 def load_cover_pins() -> dict[str, str]:
     try:
         raw = json.loads(COVERS_FILE.read_text())
@@ -228,6 +276,17 @@ def save_cover_pins(pins: dict[str, str]) -> None:
     tmp.write_text(json.dumps(pins, indent=1, sort_keys=True) + "\n")
     os.chmod(tmp, 0o600)
     tmp.replace(COVERS_FILE)
+
+
+def published_covers() -> dict[str, str]:
+    """Album -> photo id of the cover the public build currently shows."""
+    try:
+        raw = json.loads((REPO / "build" / "covers.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(slug): str(pid) for slug, pid in raw.items()}
 
 
 def drop_cover_pin(album: str | None = None, pid: str | None = None) -> bool:
@@ -257,11 +316,38 @@ def refresh_cover(album: str) -> tuple[bool, str]:
         return library.deploy()
     command = [str(SBS_PYTHON), str(REPO / "pipeline" / "covers.py"),
                "--album", album, "--id", cover["id"], "--build", str(REPO / "build")]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
-    if result.returncode != 0:
-        lines = (result.stdout + result.stderr).strip().splitlines()
-        return False, (lines[-1] if lines else "Cover-Neuerzeugung fehlgeschlagen")
+    detail = ""
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            lines = (result.stdout + result.stderr).strip().splitlines()
+            detail = lines[-1] if lines else "unbekannter Fehler"
+    except (OSError, subprocess.SubprocessError) as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+    if detail:
+        # Fail closed: the old cover may show the photo that just left the site.
+        target.unlink(missing_ok=True)
+        deployed, message = library.deploy()
+        return False, (f"Cover-Neuerzeugung fehlgeschlagen ({detail}); altes Cover entfernt, "
+                       f"bitte neues mit „Als Cover“ wählen"
+                       + ("" if deployed else f"; Deploy FEHLER: {message}"))
     return library.deploy()
+
+
+def ensure_cover(album: str) -> tuple[bool, str] | None:
+    """Give a newly public album its cover; None when a valid one already exists."""
+    if not album:
+        return None
+    summary = album_summary(album)
+    if not summary or not summary.get("published"):
+        return None
+    cover = summary.get("cover") or {}
+    if cover.get("tree") != "public":
+        return None
+    target = REPO / "build" / "covers" / f"{album}.jpg"
+    if target.is_file() and published_covers().get(album) == cover.get("id"):
+        return None
+    return refresh_cover(album)
 
 
 def fmt_updated(value: str) -> str:
@@ -271,15 +357,61 @@ def fmt_updated(value: str) -> str:
         return value or ""
 
 
-def _photo_rows(entry: dict, issues: dict[str, dict] | None = None) -> list[dict]:
+DUPLICATES_FILE = STATE / "duplicates.json"
+
+
+
+def load_duplicate_groups() -> list[list[str]]:
+    """Burst groups from pipeline/duplicates.py (ORB matches)."""
+    try:
+        data = json.loads(DUPLICATES_FILE.read_text())
+    except (OSError, ValueError, TypeError):
+        return []
+    groups = data.get("groups", []) if isinstance(data, dict) else []
+    clean: list[list[str]] = []
+    for group in groups if isinstance(groups, list) else []:
+        if not isinstance(group, list):
+            continue
+        members = [str(pid) for pid in group if PHOTO_ID.match(str(pid))]
+        if len(members) > 1:
+            clean.append(members)
+    return clean
+
+
+def album_duplicate_copies(rows: list[dict], groups: list[list[str]]) -> set[str]:
+    """Non-best copies of a duplicate group inside one album."""
+    by_id = {row["id"]: row for row in rows}
+    copies: set[str] = set()
+    for group in groups:
+        members = [by_id[pid] for pid in group if pid in by_id]
+        if len(members) < 2:
+            continue
+        best = max(members, key=lambda row: (((row.get("score") or {}).get("composite") or -1),
+                                             row["id"]))
+        copies.update(row["id"] for row in members if row["id"] != best["id"])
+    return copies
+
+
+def _photo_rows(entry: dict, issues: dict[str, dict] | None = None,
+                analysis: dict[str, dict] | None = None,
+                copies: set[str] | None = None,
+                reflections: set[str] | None = None) -> list[dict]:
     issues = load_depth_issues() if issues is None else issues
+    analysis = load_analysis() if analysis is None else analysis
+    reflections = load_reflections() if reflections is None else reflections
     private_ids = {row["id"] for row in entry["private"]}
     photos = [{"id": row["id"],
                "stamp": photo_stamp(row["id"]),
                "tree": "private" if row["id"] in private_ids else "public",
                "score": row.get("score"),
                "depth_issue": row["id"] in issues,
-               "depth_note": (issues.get(row["id"]) or {}).get("note", "")}
+               "depth_note": (issues.get(row["id"]) or {}).get("note", ""),
+               "people": (analysis.get(row["id"]) or {}).get("people", False),
+               "people_count": (analysis.get(row["id"]) or {}).get("faces", 0),
+               "near": (analysis.get(row["id"]) or {}).get("near", False),
+               "blur": (analysis.get(row["id"]) or {}).get("blur", 999) < BLUR_MIN,
+               "dup_copy": row["id"] in (copies or set()),
+               "reflection": row["id"] in reflections}
               for row in entry["private"] + entry["public"]]
     photos.sort(key=lambda p: ((p["score"] or {}).get("composite", 99.0), p["id"]))
     return photos
@@ -291,27 +423,35 @@ def _share_rows(entry: dict) -> list[dict]:
             for share in entry["shares"]]
 
 
-def _album(slug: str, entry: dict, meta: dict, with_photos: bool = False) -> dict:
+def _album(slug: str, entry: dict, meta: dict, with_photos: bool = False,
+           issues: dict[str, dict] | None = None, pins: dict[str, str] | None = None,
+           analysis: dict[str, dict] | None = None) -> dict:
+    issues = load_depth_issues() if issues is None else issues
+    pins = load_cover_pins() if pins is None else pins
+    analysis = load_analysis() if analysis is None else analysis
     private_ids = {row["id"] for row in entry["private"]}
     rows = entry["public"] + entry["private"]
-    cover = None
-    pinned = load_cover_pins().get(slug)
+    # Same policy as the build (pin, curated, lowest id; gate-aware), so the admin
+    # marks the photo the public cover actually shows.
     candidates = entry["public"] if entry["public"] else rows
-    pinned_row = next((row for row in rows if row["id"] == pinned), None)
-    if pinned_row is not None and (pinned_row in entry["public"] or not entry["public"]):
-        cover_row = pinned_row
-    elif candidates:
-        cover_row = min(candidates, key=lambda item: ((item.get("score") or {}).get("composite", 99.0),
-                                                      item["id"]))
-    else:
-        cover_row = None
-    if cover_row is not None:
-        cover = {"id": cover_row["id"],
-                 "tree": "private" if cover_row["id"] in private_ids else "public"}
+    candidate_ids = [row["id"] for row in candidates]
+    scores = {row["id"]: row["score"] for row in candidates if row.get("score")}
+    cover_id = choose_cover(candidate_ids, pins.get(slug), CURATED_COVERS.get(slug),
+                            scores, entry.get("gate", 0.0))
+    if cover_id is None and candidate_ids:
+        cover_id = sorted(candidate_ids)[0]  # all below the gate: still show a picture here
+    cover = None
+    if cover_id is not None:
+        cover = {"id": cover_id, "tree": "private" if cover_id in private_ids else "public"}
+    album_ids = {row["id"] for row in rows}
+    copies = album_duplicate_copies(rows, load_duplicate_groups())
+    reflections = load_reflections()
     return {
         "slug": slug,
         "label": meta.get("label", slug),
+        "label_en": meta.get("label_en", ""),
         "sub": meta.get("sub", ""),
+        "sub_en": meta.get("sub_en", ""),
         "url": meta.get("url", ""),
         "count": entry["count"],
         "public": len(entry["public"]),
@@ -320,16 +460,23 @@ def _album(slug: str, entry: dict, meta: dict, with_photos: bool = False) -> dic
         "mixed": entry.get("mixed", False),
         "gate": entry.get("gate", 0.0),
         "published": entry.get("published", 0),
+        "below_gate": max(0, len(entry["public"]) - entry.get("published", 0)),
+        "depth_issues": len(album_ids & set(issues)),
+        "people_photos": sum(1 for pid in album_ids if (analysis.get(pid) or {}).get("people")),
+        "near_photos": sum(1 for pid in album_ids if (analysis.get(pid) or {}).get("near")),
+        "reflection_photos": len(album_ids & reflections),
         "shares": _share_rows(entry),
         "cover": cover,
         "cover_id": cover["id"] if cover else None,
-        "photos": _photo_rows(entry, load_depth_issues()) if with_photos else [],
+        "photos": _photo_rows(entry, issues, analysis, copies, reflections) if with_photos else [],
     }
 
 
 def album_list() -> list[dict]:
     labels = album_labels()
-    return [_album(slug, entry, labels.get(slug, {}))
+    issues = load_depth_issues()
+    pins = load_cover_pins()
+    return [_album(slug, entry, labels.get(slug, {}), issues=issues, pins=pins)
             for slug, entry in library.catalog().items()]
 
 
@@ -440,13 +587,19 @@ def duplicate_data() -> tuple[list[dict], int, int]:
     return pairs, stale, len(dismissed)
 
 
-def depth_data() -> tuple[list[dict], list[dict], int]:
-    """Return manually marked photos, stereo photos without a depth map, and stale marks."""
+def depth_data() -> tuple[list[dict], list[dict], list[dict], int]:
+    """Return marked photos, photos without a depth map, SGBM-depth photos and stale marks.
+
+    SGBM photos have a working mesh but a visibly worse one (silhouette tearing,
+    holes on low-texture fronts); they are the queue for a DAV2 re-render, which
+    is a desktop-GPU job.
+    """
     catalog = library.catalog()
     labels = album_labels()
     issues = load_depth_issues()
     manual: list[dict] = []
     auto: list[dict] = []
+    low: list[dict] = []
     seen: set[str] = set()
 
     for slug, entry in catalog.items():
@@ -456,6 +609,7 @@ def depth_data() -> tuple[list[dict], list[dict], int]:
                 pid = row["id"]
                 seen.add(pid)
                 has_depth = (MEDIA_ROOTS[tree] / pid / "depth.jpg").is_file()
+                depth_source = (row.get("score") or {}).get("depth_source", "")
                 issue = issues.get(pid)
                 item = {
                     "id": pid,
@@ -465,6 +619,7 @@ def depth_data() -> tuple[list[dict], list[dict], int]:
                     "album_label": album_label,
                     "score": row.get("score"),
                     "has_depth": has_depth,
+                    "depth_source": depth_source,
                     "note": (issue or {}).get("note", ""),
                     "updated": (issue or {}).get("updated", ""),
                     "updated_label": fmt_updated((issue or {}).get("updated", "")),
@@ -475,11 +630,14 @@ def depth_data() -> tuple[list[dict], list[dict], int]:
                     manual.append({**item, "manual": True, "auto": False})
                 elif not has_depth:
                     auto.append({**item, "manual": False, "auto": True})
+                elif depth_source == "sgbm":
+                    low.append({**item, "manual": False, "auto": False})
 
     stale = sum(1 for pid in issues if pid not in seen)
     manual.sort(key=lambda item: (item["updated"], item["id"]), reverse=True)
     auto.sort(key=lambda item: (item["album_label"], item["stamp"], item["id"]))
-    return manual, auto, stale
+    low.sort(key=lambda item: (item["album_label"], item["stamp"], item["id"]))
+    return manual, auto, low, stale
 
 
 def similar_groups() -> tuple[list[dict], int, int]:
@@ -526,6 +684,19 @@ def similar_groups() -> tuple[list[dict], int, int]:
                        "labels": labels, "sim": group_sim, "tie": tie})
     groups.sort(key=lambda group: (-group["sim"], -len(group["photos"])))
     return groups, stale, len(pairs)
+
+
+@app.context_processor
+def admin_context() -> dict:
+    def nav_counts() -> dict[str, int]:
+        """Open work for the header badges; a broken state file never breaks a page."""
+        try:
+            pairs, _stale, _dismissed = duplicate_data()
+            manual, auto, low, _stale_marks = depth_data()
+        except (OSError, ValueError, KeyError, TypeError):
+            return {"duplicates": 0, "depth": 0}
+        return {"duplicates": len(pairs), "depth": len(manual) + len(auto) + len(low)}
+    return {"nav_counts": nav_counts, "user": CONFIG.get("username", "")}
 
 
 @app.get(f"{PREFIX}/healthz")
@@ -577,17 +748,19 @@ def logout():
 def dashboard():
     albums = album_list()
     duplicate_pairs, duplicate_stale, dismissed = duplicate_data()
-    depth_manual, depth_auto, depth_stale = depth_data()
+    depth_manual, depth_auto, depth_low, depth_stale = depth_data()
     return render_template(
         "dashboard.html", albums=albums, csrf=session["csrf"],
-        user=CONFIG.get("username", ""),
+        user=CONFIG.get("username", ""), nav="albums",
         public_total=sum(album["public"] for album in albums),
         private_total=sum(album["private"] for album in albums),
+        published_total=sum(album["published"] for album in albums),
+        public_albums=sum(1 for album in albums if album["public"]),
         share_count=sum(len(album["shares"]) for album in albums),
         duplicate_total=len(duplicate_pairs), duplicate_stale=duplicate_stale,
         dismissed=dismissed,
         depth_manual=len(depth_manual), depth_auto=len(depth_auto),
-        depth_stale=depth_stale,
+        depth_low=len(depth_low), depth_stale=depth_stale,
     )
 
 
@@ -596,7 +769,7 @@ def dashboard():
 def album_page(slug: str):
     album = album_detail(slug)
     return render_template("album.html", album=album, csrf=session["csrf"],
-                           user=CONFIG.get("username", ""),
+                           user=CONFIG.get("username", ""), nav="albums",
                            move_albums=album_choices(slug))
 
 
@@ -607,15 +780,15 @@ def duplicates_page():
     return render_template("duplicates.html", duplicates=pairs,
                            duplicate_total=len(pairs), duplicate_stale=stale,
                            dismissed=dismissed, csrf=session["csrf"],
-                           user=CONFIG.get("username", ""))
+                           user=CONFIG.get("username", ""), nav="similar")
 
 
 @app.get(f"{PREFIX}/depth")
 @protected
 def depth_page():
-    manual, auto, stale = depth_data()
-    return render_template("depth.html", manual=manual, auto=auto, stale=stale,
-                           csrf=session["csrf"], user=CONFIG.get("username", ""))
+    manual, auto, low, stale = depth_data()
+    return render_template("depth.html", manual=manual, auto=auto, low=low, stale=stale,
+                           csrf=session["csrf"], user=CONFIG.get("username", ""), nav="depth")
 
 
 @app.get(f"{PREFIX}/similar")
@@ -624,7 +797,7 @@ def similar_page():
     groups, stale, pair_total = similar_groups()
     return render_template("similar.html", groups=groups, stale=stale,
                            pair_total=pair_total, csrf=session["csrf"],
-                           user=CONFIG.get("username", ""))
+                           user=CONFIG.get("username", ""), nav="similar")
 
 
 @app.post(f"{PREFIX}/depth/flag")
@@ -651,6 +824,29 @@ def depth_flag():
         return jsonify({"ok": True, "flagged": flagged, "note": note})
     flash("Tiefenproblem gespeichert." if flagged else "Tiefenproblem entfernt.", "ok")
     return redirect(back_url(f"{PREFIX}/depth"))
+
+
+@app.post(f"{PREFIX}/reflection/flag")
+@protected
+def reflection_flag():
+    pid = request.form.get("id", "")
+    action = request.form.get("action", "flag")
+    if not PHOTO_ID.match(pid) or action not in {"flag", "clear"}:
+        abort(400)
+    with REFLECTION_LOCK:
+        ids = load_reflections()
+        if action == "clear":
+            ids.discard(pid)
+            flagged = False
+        else:
+            ids.add(pid)
+            flagged = True
+        save_reflections(ids)
+    audit("reflection", f"{pid} {action}")
+    if request.headers.get("X-Requested-With") == "fetch":
+        return jsonify({"ok": True, "flagged": flagged})
+    flash("Reflexion markiert." if flagged else "Reflexions-Markierung entfernt.", "ok")
+    return redirect(back_url())
 
 
 @app.post(f"{PREFIX}/duplicates/dismiss")
@@ -798,7 +994,9 @@ def album_new():
 def album_rename():
     slug = request.form.get("album", "")
     label = request.form.get("label", "").strip()
+    label_en = request.form.get("label_en", "").strip()
     sub = request.form.get("sub", "").strip()
+    sub_en = request.form.get("sub_en", "").strip()
     url = request.form.get("url", "").strip()
     back = back_url(album_url(slug) if slug else f"{PREFIX}/")
     if not label:
@@ -806,7 +1004,7 @@ def album_rename():
         return redirect(back)
     with MUTATION_LOCK:
         try:
-            result = library.rename_album(slug, label, sub, url)
+            result = library.rename_album(slug, label, sub, url, label_en, sub_en)
         except (ValueError, OSError) as exc:
             flash(f"Umbenennen fehlgeschlagen: {exc}", "error")
             return redirect(back)
@@ -864,7 +1062,9 @@ def share_album():
     try:
         created = shares.create_share([library.PUBLIC, library.PRIVATE], [slug],
                                       meta.get("label", slug), meta.get("sub", ""),
-                                      meta.get("url", ""), days=days)
+                                      meta.get("url", ""),
+                                      label_en=meta.get("label_en", ""),
+                                      sub_en=meta.get("sub_en", ""), days=days)
     except (ValueError, OSError) as exc:
         flash(f"Link fehlgeschlagen: {exc}", "error")
         return redirect(back)
@@ -909,6 +1109,13 @@ def visibility():
         flash(f"{slug}: keine Änderung.", "error")
         return redirect(back)
     deployed, message = result.get("deploy", (True, ""))
+    if mode == "public":
+        ensured = ensure_cover(slug)
+        if ensured is not None:
+            cover_deployed, cover_message = ensured
+            deployed = deployed and cover_deployed
+            if cover_message:
+                message = cover_message
     audit("visibility", f"{slug} -> {mode} moved={result['moved']} deploy={deployed}")
     state = "jetzt privat" if mode == "private" else "jetzt öffentlich"
     flash(f"{slug}: {result['moved']} Fotos verschoben, {state}. "
@@ -942,15 +1149,29 @@ def photo_visibility():
     deployed, message = result.get("deploy", (True, ""))
     audit("photo-visibility", f"{pid} -> {mode} changed={result['changed']}")
     cover_changed = False
-    if mode == "private" and result["changed"]:
-        if drop_cover_pin(pid=pid) and album:
+    if result["changed"] and mode == "private":
+        pin_dropped = drop_cover_pin(pid=pid)
+        if album and (pin_dropped or published_covers().get(album) == pid):
             cover_changed = True
             cover_deployed, cover_message = refresh_cover(album)
             deployed = deployed and cover_deployed
             if cover_message:
                 message = cover_message
+    elif result["changed"] and mode == "public":
+        ensured = ensure_cover(album)
+        if ensured is not None:
+            cover_changed = True
+            cover_deployed, cover_message = ensured
+            deployed = deployed and cover_deployed
+            if cover_message:
+                message = cover_message
     tree = result.get("to") or result.get("tree")
     if wants_json:
+        if cover_changed:
+            # The page reloads to show the new cover; keep the outcome for it.
+            flash(f"{photo_stamp(pid)}: jetzt privat, Album-Cover neu gewählt — "
+                  f"Deploy {'OK' if deployed else 'FEHLER'}: {message}",
+                  "ok" if deployed else "error")
         summary = album_summary(album) if album else None
         return jsonify({
             "ok": True,
@@ -967,6 +1188,79 @@ def photo_visibility():
              if result["changed"] else ""),
           "ok" if deployed else "error")
     return redirect(back)
+
+
+@app.post(f"{PREFIX}/photo/visibility-bulk")
+@protected
+def photo_visibility_bulk():
+    """Make several photos of one album public or private with a single deploy."""
+    ids = list(dict.fromkeys(pid for pid in request.form.getlist("ids") if pid))
+    mode = request.form.get("mode", "")
+    # Shares the album page's selection form with the move action, whose "album"
+    # field is the move target; "from" is the album the photos are in.
+    album = request.form.get("from", "")
+    back = back_url(album_url(album) if album else f"{PREFIX}/")
+    if mode not in {"public", "private"} or any(not PHOTO_ID.match(pid) for pid in ids):
+        abort(400)
+    if not ids:
+        flash("Keine Fotos ausgewählt.", "error")
+        return redirect(back)
+    make_private = mode == "private"
+    changed: list[str] = []
+    errors: list[str] = []
+    deployed, message = True, ""
+    cover_changed = False
+    with MUTATION_LOCK:
+        for pid in ids:
+            try:
+                result = library.set_photo_visibility(pid, make_private, deploy_now=False)
+            except (ValueError, OSError) as exc:
+                errors.append(f"{pid}: {exc}")
+                continue
+            if result.get("changed"):
+                changed.append(pid)
+        if changed:
+            if make_private:
+                dropped = [drop_cover_pin(pid=pid) for pid in changed]
+                shown = published_covers().get(album)
+                cover_changed = bool(album) and (any(dropped) or shown in changed)
+                if cover_changed:
+                    deployed, message = refresh_cover(album)
+                else:
+                    deployed, message = deploy_with_retry()
+            else:
+                ensured = ensure_cover(album)
+                if ensured is not None:
+                    deployed, message = ensured
+                    cover_changed = True
+                else:
+                    deployed, message = deploy_with_retry()
+    state = "privat" if make_private else "öffentlich"
+    audit("photo-visibility-bulk",
+          f"{len(changed)}/{len(ids)} -> {mode} album={album} deploy={deployed}")
+    text = f"{len(changed)} von {len(ids)} Foto(s) jetzt {state}"
+    if len(changed) < len(ids) and not errors:
+        text += f" ({len(ids) - len(changed)} waren es schon)"
+    text += "."
+    if changed:
+        text += f" Deploy {'OK' if deployed else 'FEHLER'}" + (f": {message}" if message else "")
+    if cover_changed:
+        text += " Cover neu gewählt."
+    if errors:
+        text += " Fehler: " + "; ".join(errors)
+    flash(text, "ok" if deployed and not errors else "error")
+    return redirect(back)
+
+
+@app.post(f"{PREFIX}/deploy")
+@protected
+def deploy_again():
+    """Re-run the public deploy after a failed one; the local tree is the truth."""
+    with MUTATION_LOCK:
+        deployed, message = deploy_with_retry()
+    audit("deploy", f"manual ok={deployed}")
+    flash(f"Deploy {'OK' if deployed else 'FEHLER'}: {message}", "ok" if deployed else "error")
+    return redirect(back_url())
 
 
 @app.post(f"{PREFIX}/photo/album")
@@ -1201,7 +1495,9 @@ def preview(tree: str, pid: str):
         "tree_label": "öffentlich" if tree == "public" else "privat",
         "scene": f"{PREFIX}/media/{tree}/{pid}/scene.jpg",
         "depth": f"{PREFIX}/media/{tree}/{pid}/depth.jpg",
-        "sbs": f"{PREFIX}/media/{tree}/{pid}/sbs.jpg",
+        "sbs": f"{PREFIX}/media/{tree}/{pid}/" + (
+            "sbs-raw.jpg" if (photo_dir / "sbs-raw.jpg").is_file() else "sbs.jpg"
+        ),
     }
     return render_template("preview.html", pid=pid, tree=tree, data=data)
 

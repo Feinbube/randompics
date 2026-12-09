@@ -120,11 +120,18 @@ def main() -> int:
         if code != 200:
             failures.append(f"sample photo HTTP {code}")
 
-    if os.environ.get("RP_SKIP_COVERS") != "1" and local:
-        slug = local[0]["album"]
-        code, _ = curl(f"/covers/{slug}.jpg", head=True)
-        if code != 200:
-            failures.append(f"cover HTTP {code}")
+    if os.environ.get("RP_SKIP_COVERS") != "1" and selected:
+        try:
+            cover_map = json.loads((REPO / "build" / "covers.json").read_text())
+        except (OSError, ValueError):
+            cover_map = {}
+        for slug in sorted({row["album"] for row in selected}):
+            if not cover_map.get(slug):
+                failures.append(f"missing cover for {slug}")
+                continue
+            code, _ = curl(f"/covers/{slug}.jpg", head=True)
+            if code != 200:
+                failures.append(f"cover HTTP {code} for {slug}")
 
     code, body = curl("/robots.txt")
     if code != 200 or b"Disallow: /s/" not in body:

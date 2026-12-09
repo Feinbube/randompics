@@ -2,79 +2,78 @@
 {% block title %}Tiefenprobleme · randompics{% endblock %}
 {% from "_macros.html" import depth_tile %}
 {% block body %}
-<header class="top">
-  <div class="brand">randompics · Verwaltung</div>
-  <div class="row" style="margin:0">
-    <span class="muted">{{ user }}</span>
-    <a href="/admin/">Alben</a>
-    <a href="/admin/duplicates">Duplikate</a>
-    <a href="/admin/similar">Gruppen</a>
-    <a href="https://randompics.de/" target="_blank" rel="noopener">Seite ansehen ↗</a>
-    <form method="post" action="/admin/logout" style="margin:0">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit">Abmelden</button>
-    </form>
-  </div>
-</header>
+{% include "_header.html" %}
 
 <main>
-  <a class="back" href="/admin/">← Alle Alben</a>
-  <div class="album-head">
+  <div class="page-head">
     <div>
-      <h1 style="margin:0 0 .2rem">Tiefenprobleme</h1>
-      <p class="muted" style="margin:0">
-        {{ manual|length }} markiert · {{ auto|length }} ohne Tiefenbild
-        {% if stale %}· {{ stale }} verwaiste Markierung{% if stale != 1 %}en{% endif %}{% endif %}
-      </p>
+      <h1>Tiefenprobleme</h1>
+      <p class="muted">{{ manual|length }} markiert · {{ auto|length }} ohne Tiefenbild ·
+        {{ low|length }} ohne DAV2
+        {% if stale %}· {{ stale }} verwaiste Markierung{% if stale != 1 %}en{% endif %}{% endif %}</p>
     </div>
-    <span class="badge priv">PRÜFEN</span>
+    {% if manual or auto or low %}
+    <input id="depth-filter" type="search" placeholder="Album, Datum oder Notiz …" aria-label="Tiefenprobleme filtern">
+    {% endif %}
   </div>
 
-  {% with messages = get_flashed_messages(with_categories=true) %}
-    {% for category, message in messages %}
-      <p class="flash {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">
-        {{ '⛔ ' if category == 'error' else '✅ ' }}{{ message }}
-      </p>
-    {% endfor %}
-  {% endwith %}
+  {% with back='depth' %}{% include "_flash.html" %}{% endwith %}
 
-  <section class="album">
-    <h2>Von dir markiert ({{ manual|length }})</h2>
-    <p class="hint muted">
-      Im Lightbox auf „Tiefenproblem melden“ klicken, kurz beschreiben, was falsch aussieht.
-      Die Notiz bleibt hier stehen, bis du „Problem behoben“ wählst.
-    </p>
-    {% if manual %}
-    <div class="depth-grid">
-      {% for item in manual %}{{ depth_tile(item, csrf) }}{% endfor %}
-    </div>
-    {% else %}
-    <p class="empty">Keine markierten Tiefenprobleme.</p>
-    {% endif %}
-  </section>
+  <h2 class="section-title">Von dir markiert <span class="count{% if manual %} warn{% endif %}">{{ manual|length }}</span></h2>
+  <p class="legend">In der 3D-Prüfansicht <kbd>T</kbd> drücken oder „Tiefenproblem melden“ klicken und kurz
+    beschreiben, was falsch aussieht. Die Notiz bleibt hier, bis du „Problem behoben“ wählst.</p>
+  {% if manual %}
+  <div class="grid depth-list">
+    {% for item in manual %}{{ depth_tile(item, csrf) }}{% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">✓ Keine markierten Tiefenprobleme.</p>
+  {% endif %}
 
-  <section class="album">
-    <h2>Ohne Tiefenbild ({{ auto|length }})</h2>
-    <p class="hint muted">
-      Stereo-Fotos, für die der Build keine <code>depth.jpg</code> erzeugt hat. Sie bleiben
-      sichtbar (flaches Foto), brauchen aber eine neue Tiefenkarte. Ein Build mit
-      <code>--force</code> und Depth-Anything-V2 rendert sie neu.
-    </p>
-    {% if auto %}
-    <div class="depth-grid">
-      {% for item in auto %}{{ depth_tile(item, csrf) }}{% endfor %}
-    </div>
-    {% else %}
-    <p class="empty">Alle Stereo-Fotos haben eine Tiefenkarte.</p>
-    {% endif %}
-  </section>
+  <h2 class="section-title">Ohne Tiefenbild <span class="count{% if auto %} warn{% endif %}">{{ auto|length }}</span></h2>
+  <p class="legend">Stereo-Fotos, für die der Build keine <code>depth.jpg</code> erzeugt hat. Sie sind als flaches
+    Foto sichtbar; ein Build mit <code>--force</code> und Depth Anything V2 rendert sie neu.</p>
+  {% if auto %}
+  <div class="grid depth-list">
+    {% for item in auto %}{{ depth_tile(item, csrf) }}{% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">✓ Alle Stereo-Fotos haben eine Tiefenkarte.</p>
+  {% endif %}
+
+  <h2 class="section-title">Ohne DAV2 (SGBM) <span class="count{% if low %} warn{% endif %}">{{ low|length }}</span></h2>
+  <p class="legend">Diese Tiefenkarte stammt noch aus der Stereopaar-Rechnung. Der 3D-Effekt funktioniert,
+    aber Silhouetten und dünne Strukturen reißen schneller. Ein Build mit <code>--force --depth-dir</code>
+    rendert sie mit Depth Anything V2 neu (Desktop-GPU, siehe Depth-Pipeline).</p>
+  {% if low %}
+  <div class="grid depth-list">
+    {% for item in low %}{{ depth_tile(item, csrf) }}{% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">✓ Alle Tiefenkarten kommen von Depth Anything V2.</p>
+  {% endif %}
 
   {% if stale %}
-  <p class="hint muted">{{ stale }} Markierung{% if stale != 1 %}en{% endif %}
-    verweisen auf Fotos, die nicht mehr im Build sind. Sie werden nicht angezeigt und
-    können beim nächsten Aufräumen entfernt werden.</p>
+  <p class="hint">{{ stale }} Markierung{% if stale != 1 %}en{% endif %} verweisen auf Fotos, die nicht mehr
+    im Build sind. Sie werden nicht angezeigt.</p>
   {% endif %}
 </main>
 
 {% include "_lightbox.html" %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const filter = document.getElementById("depth-filter");
+  if (!filter) return;
+  const tiles = Array.from(document.querySelectorAll(".depth-list .tile"));
+  filter.addEventListener("input", function () {
+    const query = filter.value.trim().toLowerCase();
+    tiles.forEach(function (tile) {
+      tile.hidden = Boolean(query) && !(tile.dataset.search || "").includes(query);
+    });
+  });
+})();
+</script>
 {% endblock %}

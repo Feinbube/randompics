@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>3D auto comparison · randompics.de</title>
+  <style>
+    :root { color-scheme: dark; --bar: rgba(0,0,0,.68); }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    body { color: #fff; font: 15px/1.35 system-ui, -apple-system, Segoe UI, sans-serif; }
+    #stage { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
+    #slide { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .hud { position: fixed; z-index: 3; background: var(--bar); border: 1px solid rgba(255,255,255,.22);
+           border-radius: 10px; backdrop-filter: blur(8px); transition: opacity .3s ease; }
+    .hud.idle { opacity: 0; pointer-events: none; }
+    #top { top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
+           padding: .55rem .8rem; display: flex; align-items: center; gap: .7rem; }
+    #top strong { font-size: .95rem; }
+    #counter { color: #bbb; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #meta { color: #bbb; font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #bottom { bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+              padding: .4rem; display: flex; gap: .4rem; }
+    button { min-height: 44px; min-width: 44px; padding: .45rem .8rem; border: 1px solid rgba(255,255,255,.3);
+             border-radius: 8px; background: #1c1c1c; color: #fff; font: 600 14px/1 system-ui, sans-serif;
+             cursor: pointer; }
+    button:hover { background: #2b2b2b; }
+    button[aria-pressed="true"] { background: #e8e8e8; color: #111; }
+    #progress { position: fixed; left: 0; right: 0; bottom: 0; height: 3px; z-index: 4; background: #222; }
+    #progress > i { display: block; height: 100%; width: 0; background: #fff; }
+    #gate { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 1rem;
+            background: rgba(0,0,0,.78); text-align: center; }
+    #gate[hidden] { display: none; }
+    #gate .panel { max-width: 34rem; padding: 1.4rem; border: 1px solid #444; border-radius: 14px; background: #171717; }
+    #gate h1 { margin: 0 0 .45rem; font-size: 1.4rem; }
+    #gate p { margin: .35rem 0 1rem; color: #ccc; }
+    #gate button { padding: .8rem 1.1rem; font-size: 16px; }
+    #msg { min-height: 1.2em; margin-top: .8rem; color: #bbb; font-size: .85rem; }
+    @media (max-width: 560px) {
+      #meta { display: none; }
+      #top { gap: .45rem; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage"><img id="slide" alt="SBS test image"></div>
+
+  <div id="top" class="hud">
+    <strong id="label">Eye check</strong>
+    <span id="counter">1/10</span>
+    <span id="meta">2400×1080</span>
+  </div>
+
+  <div id="bottom" class="hud">
+    <button id="pause" type="button" aria-pressed="false">Pause</button>
+    <button id="prev" type="button" aria-label="Previous">←</button>
+    <button id="next" type="button" aria-label="Next">→</button>
+    <button id="full" type="button">Fullscreen</button>
+  </div>
+
+  <div id="progress"><i></i></div>
+
+  <div id="gate">
+    <div class="panel">
+      <h1 id="gate-title">Automatic 3D comparison</h1>
+      <p id="gate-text">Ten SBS versions, 9 seconds each, starting with the eye test card. Use this to compare depth and scale without touching the Beam.</p>
+      <p style="color:#888;font-size:.85em">Controls fade after 2 seconds; tap anywhere to bring them back.</p>
+      <button id="start" type="button" disabled>Loading images…</button>
+      <div id="msg">Preloading all variants…</div>
+    </div>
+  </div>
+
+  <script>
+    const allSlides = [
+      { src: "testcard-beam-sbs-2400x1080.jpg", label: "Eye check · Beam 2400", meta: "2400×1080 · 1200×1080 per eye" },
+      { src: "beam-sbs-2400x1080.jpg", label: "Beam panel · base", meta: "2400×1080 · 1200×1080 per eye" },
+      { src: "beam-sbs-2400x1080-raw-aspect.jpg", label: "Beam panel · 4:3 frame", meta: "2400×1080 · 1200×900 per eye" },
+      { src: "beam-sbs-2400x1080-scale-80.jpg", label: "Beam panel · 80 % scale", meta: "2400×1080 · 960×864 per eye" },
+      { src: "beam-sbs-2400x1080-window-out-40.jpg", label: "Beam panel · window out", meta: "2400×1080 · scene pushed back" },
+      { src: "beam-sbs-2400x1080-window-in-40.jpg", label: "Beam panel · window in", meta: "2400×1080 · scene pulled forward" },
+      { src: "full-sbs-3840x1080-crop.jpg", label: "Full SBS · crop", meta: "3840×1080 · 1920×1080 per eye" },
+      { src: "full-sbs-3840x1080-window-out-40.jpg", label: "Full SBS · window out ±40", meta: "3840×1080 · known-good baseline" },
+      { src: "raw-beam-sbs-7680x2880.jpg", label: "Raw Beam Pro pair", meta: "7680×2880 · 3840×2880 per eye" },
+      { src: "web-sbs-2560x955.jpg", label: "Current webpage", meta: "2560×955 · 1280×955 per eye" },
+    ];
+    const windowSlides = [
+      { src: "full-sbs-3840x1080-window-out-20.jpg", label: "Window out ±20", meta: "40 px total outward shift" },
+      { src: "full-sbs-3840x1080-window-out-30.jpg", label: "Window out ±30", meta: "60 px total outward shift" },
+      { src: "full-sbs-3840x1080-window-out-40.jpg", label: "Window out ±40 — known good", meta: "80 px total outward shift" },
+      { src: "full-sbs-3840x1080-window-out-50.jpg", label: "Window out ±50", meta: "100 px total outward shift" },
+      { src: "full-sbs-3840x1080-window-out-60.jpg", label: "Window out ±60", meta: "120 px total outward shift" },
+      { src: "full-sbs-3840x1080-window-out-80.jpg", label: "Window out ±80", meta: "160 px total outward shift" },
+      { src: "full-sbs-3840x1080-window-out-100.jpg", label: "Window out ±100", meta: "200 px total outward shift" },
+    ];
+    const frameSlides = [
+      { src: "full-sbs-3840x1080-letterbox-window-out-80.jpg", label: "Normal frame · window out ±80", meta: "4:3 image · 80 px shift per eye" },
+      { src: "full-sbs-3840x1080-letterbox-window-out-100.jpg", label: "Normal frame · window out ±100", meta: "4:3 image · 100 px shift per eye" },
+      { src: "full-sbs-3840x1080-letterbox-window-out-120.jpg", label: "Normal frame · window out ±120", meta: "4:3 image · 120 px shift per eye" },
+      { src: "beam-sbs-2400x1080-letterbox-window-out-60.jpg", label: "Beam 4:3 · window out ±60", meta: "2400×1080 · 4:3 frame" },
+      { src: "raw-beam-sbs-7680x2880.jpg", label: "Raw Beam reference", meta: "7680×2880 · 3840×2880 per eye" },
+      { src: "full-sbs-3840x1080-window-out-100.jpg", label: "16:9 crop · window out ±100", meta: "previous best, for comparison" },
+    ];
+    const params = new URLSearchParams(location.search);
+    const requested = params.get("set");
+    const set = requested === "window" || requested === "frame" ? requested : "all";
+    const slides = set === "window" ? windowSlides : set === "frame" ? frameSlides : allSlides;
+    const SLIDE_MS = set === "all" ? 9000 : 7000;
+    if (set === "window") {
+      document.title = "3D window-out comparison · randompics.de";
+      document.getElementById("gate-title").textContent = "Window-out comparison";
+      document.getElementById("gate-text").textContent = "Seven Full-SBS offsets from ±20 to ±100, 7 seconds each. ±40 is the version you liked. Watch for the point where the scene sits comfortably behind the screen.";
+    } else if (set === "frame") {
+      document.title = "3D normal-frame comparison · randompics.de";
+      document.getElementById("gate-title").textContent = "Normal-frame comparison";
+      document.getElementById("gate-text").textContent = "4:3 image frames with window-out ±80/±100/±120, then the Beam-panel 4:3 version and the raw reference. 7 seconds each.";
+    }
+
+
+    const slide = document.getElementById("slide");
+    const label = document.getElementById("label");
+    const counter = document.getElementById("counter");
+    const meta = document.getElementById("meta");
+    const progress = document.querySelector("#progress > i");
+    const pauseBtn = document.getElementById("pause");
+    const gate = document.getElementById("gate");
+    const startBtn = document.getElementById("start");
+    const msg = document.getElementById("msg");
+    let index = 0, paused = false, timer = null, startedAt = 0, remaining = SLIDE_MS;
+    let wakeLock = null;
+
+    async function preload() {
+      await Promise.all(slides.map((s) => new Promise((resolve) => {
+        const im = new Image();
+        im.onload = () => resolve();
+        im.onerror = () => resolve();
+        im.src = s.src;
+      })));
+      startBtn.disabled = false;
+      startBtn.textContent = "Start fullscreen comparison";
+      msg.textContent = "All variants loaded.";
+    }
+
+    function render(i) {
+      index = (i + slides.length) % slides.length;
+      const s = slides[index];
+      slide.src = s.src;
+      label.textContent = s.label;
+      counter.textContent = `${index + 1}/${slides.length}`;
+      meta.textContent = s.meta;
+    }
+
+    function tick() {
+      if (paused || !startedAt) return;
+      const elapsed = performance.now() - startedAt;
+      progress.style.width = `${Math.min(100, elapsed / SLIDE_MS * 100)}%`;
+      if (elapsed >= SLIDE_MS) {
+        render(index + 1);
+        startedAt = performance.now();
+        progress.style.width = "0%";
+      }
+    }
+
+    function startTimer() {
+      clearInterval(timer);
+      startedAt = performance.now();
+      progress.style.width = "0%";
+      timer = setInterval(tick, 100);
+    }
+
+    function setPaused(value) {
+      paused = value;
+      pauseBtn.setAttribute("aria-pressed", String(paused));
+      pauseBtn.textContent = paused ? "Resume" : "Pause";
+      if (!paused) {
+        startedAt = performance.now() - (SLIDE_MS - remaining);
+      } else {
+        remaining = Math.max(0, SLIDE_MS - (performance.now() - startedAt));
+      }
+    }
+
+    function step(delta) {
+      render(index + delta);
+      startedAt = performance.now();
+      remaining = SLIDE_MS;
+      progress.style.width = "0%";
+    }
+
+    const topHud = document.getElementById("top");
+    const bottomHud = document.getElementById("bottom");
+    let hudTimer = null;
+    function showHud() {
+      if (!gate.hidden) return;
+      topHud.classList.remove("idle");
+      bottomHud.classList.remove("idle");
+      clearTimeout(hudTimer);
+      hudTimer = setTimeout(() => {
+        if (gate.hidden) {
+          topHud.classList.add("idle");
+          bottomHud.classList.add("idle");
+        }
+      }, 2200);
+    }
+
+    async function enterFullscreen() {
+      try {
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+        try { await screen.orientation.lock("landscape"); } catch (_) {}
+      } catch (_) {
+        msg.textContent = "Fullscreen was blocked; the comparison continues in this window.";
+      }
+      try { wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+      gate.hidden = true;
+      showHud();
+      startTimer();
+    }
+
+    startBtn.addEventListener("click", async () => {
+      gate.hidden = true;
+      await enterFullscreen();
+    });
+    pauseBtn.addEventListener("click", () => { showHud(); setPaused(!paused); });
+    document.getElementById("next").addEventListener("click", () => { showHud(); setPaused(false); step(1); });
+    document.getElementById("prev").addEventListener("click", () => { showHud(); setPaused(false); step(-1); });
+    document.getElementById("full").addEventListener("click", async () => {
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      else await enterFullscreen();
+    });
+    document.addEventListener("keydown", (event) => {
+      showHud();
+      if (event.code === "Space") { event.preventDefault(); setPaused(!paused); }
+      if (event.code === "ArrowRight") { event.preventDefault(); step(1); }
+      if (event.code === "ArrowLeft") { event.preventDefault(); step(-1); }
+    });
+    document.addEventListener("pointerdown", showHud, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) setPaused(true);
+    });
+    window.addEventListener("beforeunload", () => { if (wakeLock) wakeLock.release().catch(() => {}); });
+
+    render(0);
+    preload();
+  </script>
+</body>
+</html>

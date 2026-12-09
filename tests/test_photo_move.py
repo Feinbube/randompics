@@ -74,7 +74,11 @@ class MovePhotosTest(unittest.TestCase):
         self.assertIn("20260101-120000 mixed", text)
 
     def test_deploy_env_handles_unsafe_covers_and_empty_tree(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # The admin suites import with RP_DEPLOY=0 in os.environ; deploy() reads
+        # that flag at call time, so this test must pin it instead of inheriting
+        # whatever module ran before it.
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict("os.environ", {"RP_DEPLOY": "1"}):
             marker = Path(tmp) / "covers-unsafe.json"
             marker.write_text("{}\n")
             with mock.patch.object(library, "COVERS_UNSAFE", marker), \

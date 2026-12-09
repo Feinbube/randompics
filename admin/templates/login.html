@@ -1,11 +1,14 @@
 {% extends "base.html" %}
+{% block title %}Anmelden · randompics{% endblock %}
 {% block body %}
 <form class="login" method="post" action="/admin/login">
-  <h1>randompics · Verwaltung</h1>
+  <span class="brand"><span class="brand-glyph" aria-hidden="true"><i></i><i></i></span>randompics <span class="muted">Verwaltung</span></span>
   {% if error %}<p class="flash error" role="alert">⛔ {{ error }}</p>{% endif %}
-  <label for="password" class="muted">Passwort</label>
-  <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+  <div class="field">
+    <label for="password">Passwort</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+  </div>
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button type="submit">Anmelden</button>
+  <button type="submit" class="primary">Anmelden</button>
 </form>
 {% endblock %}

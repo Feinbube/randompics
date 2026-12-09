@@ -52,8 +52,8 @@
     <button id="sway" type="button" aria-pressed="true">Bewegung</button>
     <button id="depth" type="button" aria-pressed="false">Tiefenkarte</button>
     {% endif %}
-    {% if not data.single %}<button id="sbs" type="button" aria-pressed="false">3D-Brille</button>{% endif %}
-    <button id="close" type="button">Schließen</button>
+    {% if not data.single %}<button id="sbs" type="button" aria-pressed="false">SBS</button>{% endif %}
+    <button id="close" type="button" hidden>Schließen</button>
   </div>
   <p class="nav-note">
     {% if data.ok %}Maus bewegen für 2.5D.{% else %}Flaches Foto — kein Tiefenbild.{% endif %}
@@ -85,7 +85,12 @@
       window.parent.postMessage({ type: "rp-close" }, location.origin);
     }
   }
-  document.getElementById("close").addEventListener("click", close);
+  const closeButton = document.getElementById("close");
+  closeButton.hidden = window.parent === window;
+  closeButton.addEventListener("click", function () {
+    if (window.parent !== window) close();
+    else history.back();
+  });
 
   window.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
@@ -96,6 +101,10 @@
         type: "rp-nav",
         dir: event.key === "ArrowRight" ? 1 : -1
       }, location.origin);
+    } else if (/^[vVtT]$/.test(event.key) && window.parent !== window
+               && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      // Review shortcuts (visibility, depth flag) live in the admin lightbox.
+      window.parent.postMessage({ type: "rp-key", key: event.key }, location.origin);
     }
   });
 

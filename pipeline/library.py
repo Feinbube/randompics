@@ -28,7 +28,8 @@ COVERS_UNSAFE = SHARES_ROOT / "covers-unsafe.json"
 SOURCE = REPO / "source" / "Valencia"
 
 TREES = {"public": PUBLIC, "private": PRIVATE}
-PHOTO_FILES = ("scene.jpg", "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json")
+PHOTO_FILES = ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth-bg.jpg",
+               "sbs.jpg", "sbs-raw.jpg", "depth.jpg", "thumb.jpg", "meta.json")
 
 
 def load_manifest(tree: Path) -> list[dict]:
@@ -129,13 +130,25 @@ def create_album(label: str, sub: str = "", url: str = "", private: bool = False
     return {"slug": slug, "private": private}
 
 
-def rename_album(slug: str, label: str, sub: str = "", url: str = "") -> dict:
-    """Change an album's display label, subtitle and link; slug and photos stay put."""
+def rename_album(slug: str, label: str, sub: str = "", url: str = "",
+                 label_en: str = "", sub_en: str = "") -> dict:
+    """Change an album's display label, subtitle and link; slug and photos stay put.
+
+    `label`/`sub` are German (the admin's language); the optional English fields
+    are what the public page shows to an English browser.
+    """
     labels = json.loads(ALBUMS_JSON.read_text())
     if slug not in labels:
         raise ValueError(f"unbekanntes Album: {slug}")
     previous = labels[slug]
-    labels[slug] = {"label": label, "sub": sub, **({"url": url} if url else {})}
+    entry = {"label": label, "sub": sub}
+    if label_en:
+        entry["label_en"] = label_en
+    if sub_en:
+        entry["sub_en"] = sub_en
+    if url:
+        entry["url"] = url
+    labels[slug] = entry
     ALBUMS_JSON.write_text(json.dumps(labels, indent=2, ensure_ascii=False) + "\n")
     return {"slug": slug, "old": previous, "new": labels[slug]}
 
@@ -222,8 +235,11 @@ def set_visibility(slug: str, make_private: bool) -> dict:
     return {"changed": True, "moved": moved, "slug": slug, "deploy": deploy()}
 
 
-def set_photo_visibility(pid: str, make_private: bool) -> dict:
-    """Move ONE photo between the public and private tree (mixed albums)."""
+def set_photo_visibility(pid: str, make_private: bool, deploy_now: bool = True) -> dict:
+    """Move ONE photo between the public and private tree (mixed albums).
+
+    deploy_now=False lets a bulk caller move several photos and deploy once.
+    """
     current = next((name for name, tree in TREES.items()
                     if (tree / "photos" / pid).is_dir()), None)
     if current is None:
@@ -239,7 +255,8 @@ def set_photo_visibility(pid: str, make_private: bool) -> dict:
     os.rename(src / "photos" / pid, target_dir)
     rebuild_manifest(src)
     rebuild_manifest(dst)
-    return {"changed": True, "id": pid, "from": current, "to": target, "deploy": deploy()}
+    return {"changed": True, "id": pid, "from": current, "to": target,
+            "deploy": deploy() if deploy_now else (True, "")}
 
 
 def _write_album_overrides(ids: set[str], target: str) -> None:

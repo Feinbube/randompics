@@ -1,155 +1,215 @@
 {% extends "base.html" %}
 {% from "_macros.html" import badge, upload_form %}
 {% block body %}
-<header class="top">
-  <div class="brand">randompics · Verwaltung</div>
-  <div class="row" style="margin:0">
-    <span class="muted">{{ user }}</span>
-    <a href="https://randompics.de/" target="_blank" rel="noopener">Seite ansehen ↗</a>
-    <form method="post" action="/admin/logout" style="margin:0">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit">Abmelden</button>
-    </form>
-  </div>
-</header>
+{% include "_header.html" %}
 
 <main>
-  <h1 class="sr-only">randompics · Verwaltung</h1>
-  {% with messages = get_flashed_messages(with_categories=true) %}
-    {% for category, message in messages %}
-      <p class="flash {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">
-        {{ '⛔ ' if category == 'error' else '✅ ' }}{{ message }}
-      </p>
-    {% endfor %}
-  {% endwith %}
-
-  <p class="muted">
-    {{ public_total }} Fotos öffentlich · {{ private_total }} privat ·
-    {{ share_count }} Link{% if share_count != 1 %}s{% endif %} aktiv.
-    Löschen ist endgültig: Render-Dateien, Original, Score und Kopien in Links werden entfernt.
-  </p>
-
-  <div class="tool-grid">
-    <section class="album">
-      <h2>Fotos hinzufügen</h2>
-      {{ upload_form(albums, csrf) }}
-    </section>
-
-    <section class="album">
-      <h2>Neues Album</h2>
-      <form method="post" action="/admin/album/new" class="form-grid">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="field">
-          <label class="muted" for="new-label">Name</label>
-          <input id="new-label" type="text" name="label" placeholder="Name" required>
-        </div>
-        <div class="field">
-          <label class="muted" for="new-sub">Untertitel</label>
-          <input id="new-sub" type="text" name="sub" placeholder="Optional">
-        </div>
-        <div class="field">
-          <label class="muted" for="new-url">Link</label>
-          <input id="new-url" type="text" name="url" placeholder="Optional">
-        </div>
-        <div class="form-actions">
-          <label class="muted check"><input type="checkbox" name="private" value="1" checked> privat</label>
-          <button type="submit">Album anlegen</button>
-        </div>
-      </form>
-    </section>
+  <div class="page-head">
+    <div>
+      <h1>Alben</h1>
+      <p class="muted">{{ albums|length }} Alben · {{ public_total + private_total }} Fotos ·
+        {{ published_total }} davon live auf randompics.de</p>
+    </div>
+    <div class="actions">
+      <button type="button" data-open-dialog="new-album-dialog">+ Neues Album</button>
+      <button type="button" class="primary" data-open-dialog="upload-dialog">↑ Fotos hochladen</button>
+    </div>
   </div>
 
-  <section class="album">
-    <h2>Ähnliche Fotos</h2>
-    {% if duplicate_total %}
-      <p class="muted" style="margin:.2rem 0 .5rem">
-        {{ duplicate_total }} offene Paare mit NCC-Ähnlichkeit ≥ 90 %.
-        {% if duplicate_stale %}· {{ duplicate_stale }} Paare verweisen auf gelöschte Fotos und werden ausgeblendet.{% endif %}
-        {% if dismissed %}· {{ dismissed }} Paar{% if dismissed != 1 %}e{% endif %} ausgeblendet.{% endif %}
-      </p>
-    {% else %}
-      <p class="muted" style="margin:.2rem 0 .5rem">
-        Keine offenen Paare.
-        {% if duplicate_stale %}· {{ duplicate_stale }} Paare mit gelöschten Fotos werden ausgeblendet.{% endif %}
-        {% if dismissed %}· {{ dismissed }} Paar{% if dismissed != 1 %}e{% endif %} ausgeblendet.{% endif %}
-      </p>
-    {% endif %}
-    <a class="button-link" href="/admin/duplicates">Duplikate prüfen →</a>
-    <a class="button-link" href="/admin/similar">Nach Gruppen →</a>
-  </section>
+  {% with back='' %}{% include "_flash.html" %}{% endwith %}
 
-  <section class="album">
-    <h2>Tiefenprobleme</h2>
-    {% if depth_manual or depth_auto %}
-      <p class="muted" style="margin:.2rem 0 .5rem">
-        {{ depth_manual }} von dir markiert · {{ depth_auto }} ohne Tiefenbild.
-        {% if depth_stale %}· {{ depth_stale }} verwaiste Markierung{% if depth_stale != 1 %}en{% endif %}.{% endif %}
-      </p>
-    {% else %}
-      <p class="muted" style="margin:.2rem 0 .5rem">Keine Tiefenprobleme markiert.</p>
-    {% endif %}
-    <a class="button-link" href="/admin/depth">Tiefenprobleme prüfen →</a>
-  </section>
-
-  <section class="album">
-    <div class="index-head">
-      <h2>Alben ({{ albums|length }})</h2>
-      <input id="album-filter" type="search" placeholder="Album filtern …" aria-label="Alben filtern">
+  <section class="stats" aria-label="Überblick">
+    <a class="stat" href="https://randompics.de/" target="_blank" rel="noopener">
+      <span class="label">Live ↗</span>
+      <span class="value">{{ published_total }}</span>
+      <span class="detail">von {{ public_total }} öffentlichen Fotos · {{ public_albums }} Alben</span>
+    </a>
+    <div class="stat">
+      <span class="label">Privat</span>
+      <span class="value">{{ private_total }}</span>
+      <span class="detail">nur über Links sichtbar</span>
     </div>
-    <div class="album-grid" id="album-grid">
-      {% for album in albums %}
-      <article class="album-card" data-search="{{ (album.label ~ ' ' ~ album.slug)|lower }}">
-        <a class="album-cover" href="/admin/album/{{ album.slug }}" aria-label="{{ album.label }} öffnen">
-          {% if album.cover %}
-          <img src="/admin/media/{{ album.cover.tree }}/{{ album.cover.id }}/thumb.jpg"
-               alt="" loading="lazy" width="480" height="360">
-          {% else %}
-          <span class="cover-empty">leer</span>
-          {% endif %}
-        </a>
-        <div class="album-body">
-          <h3><a href="/admin/album/{{ album.slug }}">{{ album.label }}</a></h3>
-          {{ badge(album) }}
-          <p class="muted">
-            {{ album.slug }} · {{ album.count }} Foto{% if album.count != 1 %}s{% endif %}{% if album.published %} · {{ album.published }} veröffentlicht{% endif %}
-          </p>
-          <p class="muted">
-            {{ album.shares|length }} Link{% if album.shares|length != 1 %}s{% endif %}
-            {% if album.gate %}· Gate {{ '%.1f'|format(album.gate) }}{% endif %}
-          </p>
-          <a class="button-link" href="/admin/album/{{ album.slug }}">Öffnen →</a>
+    <div class="stat">
+      <span class="label">Links</span>
+      <span class="value">{{ share_count }}</span>
+      <span class="detail">aktive Freigabe-Link{% if share_count != 1 %}s{% endif %}</span>
+    </div>
+    <a class="stat {{ 'todo' if duplicate_total else 'done' }}" href="/admin/duplicates">
+      <span class="label">Ähnliche Fotos →</span>
+      <span class="value">{{ duplicate_total if duplicate_total else '✓' }}</span>
+      <span class="detail">{% if duplicate_total %}offene Paare ≥ 90 % prüfen{% else %}keine offenen Paare{% endif %}{% if dismissed %} · {{ dismissed }} ausgeblendet{% endif %}</span>
+    </a>
+    <a class="stat {{ 'todo' if depth_manual or depth_auto or depth_low else 'done' }}" href="/admin/depth">
+      <span class="label">Tiefenprobleme →</span>
+      <span class="value">{{ (depth_manual + depth_auto + depth_low) if (depth_manual or depth_auto or depth_low) else '✓' }}</span>
+      <span class="detail">{{ depth_manual }} markiert · {{ depth_auto }} ohne Tiefenbild · {{ depth_low }} ohne DAV2</span>
+    </a>
+  </section>
+
+  <div class="toolbar">
+    <div class="chips" role="group" aria-label="Alben nach Sichtbarkeit filtern" id="album-chips">
+      <button type="button" class="chip" data-filter="all" aria-pressed="true">Alle<span class="n">{{ albums|length }}</span></button>
+      <button type="button" class="chip" data-filter="public" aria-pressed="false">Öffentlich<span class="n">{{ albums|rejectattr('mixed')|rejectattr('is_private')|list|length }}</span></button>
+      <button type="button" class="chip" data-filter="mixed" aria-pressed="false">Gemischt<span class="n">{{ albums|selectattr('mixed')|list|length }}</span></button>
+      <button type="button" class="chip" data-filter="private" aria-pressed="false">Privat<span class="n">{{ albums|selectattr('is_private')|list|length }}</span></button>
+    </div>
+    <span class="grow"></span>
+    <label class="sr-only" for="album-sort">Sortieren</label>
+    <select id="album-sort">
+      <option value="name">Name A–Z</option>
+      <option value="count">Meiste Fotos</option>
+      <option value="todo">Offene Probleme zuerst</option>
+    </select>
+    <input id="album-filter" type="search" placeholder="Album suchen …" aria-label="Alben suchen">
+  </div>
+
+  <div class="album-grid" id="album-grid">
+    {% for album in albums %}
+    {% set state = 'mixed' if album.mixed else ('private' if album.is_private else 'public') %}
+    <article class="album-card" data-state="{{ state }}" data-name="{{ album.label|lower }}"
+             data-count="{{ album.count }}" data-todo="{{ album.depth_issues + album.below_gate }}"
+             data-search="{{ (album.label ~ ' ' ~ album.slug ~ ' ' ~ album.sub)|lower }}">
+      <div class="album-cover">
+        {% if album.cover %}
+        <img src="/admin/media/{{ album.cover.tree }}/{{ album.cover.id }}/thumb.jpg"
+             alt="" loading="lazy" width="480" height="360">
+        {% else %}
+        <span class="cover-empty">noch keine Fotos</span>
+        {% endif %}
+        {{ badge(album) }}
+        <span class="photo-count">{{ album.count }} Foto{% if album.count != 1 %}s{% endif %}</span>
+      </div>
+      <div class="album-body">
+        <h3><a href="/admin/album/{{ album.slug }}">{{ album.label }}</a></h3>
+        {% if album.sub %}<span class="muted small">{{ album.sub }}</span>{% endif %}
+        <ul class="facts">
+          {% if album.public %}<li>{{ album.published }} live</li>{% endif %}
+          {% if album.private %}<li>{{ album.private }} privat</li>{% endif %}
+          {% if album.below_gate %}<li class="warn">{{ album.below_gate }} unter Gate {{ '%.1f'|format(album.gate) }}</li>
+          {% elif album.gate %}<li>Gate {{ '%.1f'|format(album.gate) }}</li>{% endif %}
+          {% if album.shares %}<li>🔗 {{ album.shares|length }} Link{% if album.shares|length != 1 %}s{% endif %}</li>{% endif %}
+          {% if album.depth_issues %}<li class="warn">⚠ {{ album.depth_issues }} Tiefe</li>{% endif %}
+        </ul>
+        {% if album.count %}
+        <div class="split" title="{{ album.public }} öffentlich · {{ album.private }} privat" aria-hidden="true">
+          <span class="p" style="width:{{ (album.public / album.count * 100)|round(1) }}%"></span>
+          <span class="q" style="width:{{ (album.private / album.count * 100)|round(1) }}%"></span>
         </div>
-      </article>
-      {% endfor %}
-    </div>
-    <p id="album-empty" class="empty" hidden>Kein Album gefunden.</p>
-  </section>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  <p id="album-empty" class="empty" hidden>Kein Album gefunden.</p>
 
   <footer class="note">
-    Öffentliche Alben liegen in <code>build/</code> und werden deployt; private in
+    Öffentliche Fotos liegen in <code>build/</code> und werden deployt; private in
     <code>build-private/</code> und erscheinen nur unter /s/&lt;token&gt;/.
-    Löschen entfernt das Foto endgültig: Render-Dateien, Original in
-    <code>source/Valencia</code>, Album-Zuordnung, Score und Kopien in Links.
+    Löschen entfernt ein Foto endgültig: Render-Dateien, Original, Album-Zuordnung, Score und Kopien in Links.
   </footer>
 </main>
 
+<dialog id="upload-dialog" aria-labelledby="upload-title">
+  <div class="dialog-head">
+    <h2 id="upload-title">Fotos hochladen</h2>
+    <button type="button" class="ghost small" data-close-dialog aria-label="Schließen">✕</button>
+  </div>
+  <div class="dialog-body">
+    {{ upload_form(albums, csrf) }}
+  </div>
+</dialog>
+
+<dialog id="new-album-dialog" aria-labelledby="new-album-title">
+  <div class="dialog-head">
+    <h2 id="new-album-title">Neues Album</h2>
+    <button type="button" class="ghost small" data-close-dialog aria-label="Schließen">✕</button>
+  </div>
+  <div class="dialog-body">
+    <form method="post" action="/admin/album/new" class="form-grid">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field" style="grid-column:1 / -1">
+        <label for="new-label">Name</label>
+        <input id="new-label" type="text" name="label" placeholder="z.B. Lissabon" required autofocus>
+      </div>
+      <div class="field">
+        <label for="new-sub">Untertitel</label>
+        <input id="new-sub" type="text" name="sub" placeholder="optional, z.B. Datum oder Ort">
+      </div>
+      <div class="field">
+        <label for="new-url">Link</label>
+        <input id="new-url" type="text" name="url" placeholder="optional">
+      </div>
+      <label class="check" style="grid-column:1 / -1">
+        <input type="checkbox" name="private" value="1" checked>
+        <span>privat anlegen <span class="muted small">— erscheint erst auf der Website, wenn du es veröffentlichst</span></span>
+      </label>
+      <div class="form-actions">
+        <button type="button" class="ghost" data-close-dialog>Abbrechen</button>
+        <button type="submit" class="primary">Album anlegen</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+{% endblock %}
+
+{% block scripts %}
 <script>
 (function () {
   const filter = document.getElementById("album-filter");
+  const sort = document.getElementById("album-sort");
   const grid = document.getElementById("album-grid");
   const empty = document.getElementById("album-empty");
-  if (!filter || !grid) return;
+  const chips = Array.from(document.querySelectorAll("#album-chips .chip"));
+  if (!grid) return;
   const cards = Array.from(grid.querySelectorAll(".album-card"));
-  filter.addEventListener("input", function () {
+  const original = cards.slice();
+  let state = "all";
+  const key = "rp-album-sort";
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved && Array.from(sort.options).some(function (o) { return o.value === saved; })) sort.value = saved;
+  } catch (error) { /* storage disabled */ }
+
+  function apply() {
     const query = filter.value.trim().toLowerCase();
     let visible = 0;
     cards.forEach(function (card) {
-      const hit = !query || (card.dataset.search || "").includes(query);
+      const hit = (!query || (card.dataset.search || "").includes(query)) &&
+        (state === "all" || card.dataset.state === state);
       card.hidden = !hit;
       if (hit) visible += 1;
     });
     empty.hidden = visible > 0 || cards.length === 0;
+  }
+  function order() {
+    let list = original.slice();
+    if (sort.value === "count") {
+      list.sort(function (a, b) { return Number(b.dataset.count) - Number(a.dataset.count); });
+    } else if (sort.value === "todo") {
+      list.sort(function (a, b) { return Number(b.dataset.todo) - Number(a.dataset.todo); });
+    }
+    list.forEach(function (card) { grid.appendChild(card); });
+  }
+  chips.forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      state = chip.dataset.filter;
+      chips.forEach(function (other) { other.setAttribute("aria-pressed", String(other === chip)); });
+      apply();
+    });
   });
+  filter.addEventListener("input", apply);
+  sort.addEventListener("change", function () {
+    try { localStorage.setItem(key, sort.value); } catch (error) { /* storage disabled */ }
+    order();
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "/" && document.activeElement === document.body) {
+      event.preventDefault();
+      filter.focus();
+    }
+  });
+  order();
+  apply();
 })();
 </script>
 {% endblock %}

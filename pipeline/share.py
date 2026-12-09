@@ -34,7 +34,16 @@ SHARES = ROOT / "shares"
 REGISTRY = ROOT / "shares.json"
 TZ = ZoneInfo("Europe/Berlin")
 DEFAULT_DAYS = 30
-PHOTO_FILES = ("scene.jpg", "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json")
+PHOTO_FILES = ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth-bg.jpg",
+               "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json")
+BUILDS = (REPO / "build", REPO / "build-private")
+
+
+def photo_files(src_dir: Path) -> list[str]:
+    """Base renders plus every object matte this build shipped (mask1..N)."""
+    masks = sorted((path.name for path in src_dir.glob("mask*.png")),
+                   key=lambda name: int(name[4:-4]) if name[4:-4].isdigit() else 0)
+    return [*PHOTO_FILES, *masks]
 
 
 def load_registry() -> dict:
@@ -71,10 +80,12 @@ def share_url(token: str) -> str:
     return f"https://randompics.de/s/{token}/"
 
 
-def make_index(label: str, slug: str, sub: str, url: str = "") -> str:
+def make_index(label: str, slug: str, sub: str, url: str = "",
+               label_en: str = "", sub_en: str = "") -> str:
     """web/index.html + window.RP_ALBUM injected before app.js."""
     html = (WEB / "index.html").read_text()
-    config = json.dumps({"slug": slug, "label": label, "sub": sub, "url": url},
+    config = json.dumps({"slug": slug, "label": label, "label_en": label_en,
+                         "sub": sub, "sub_en": sub_en, "url": url},
                         ensure_ascii=False).replace("</", "<\\/")
     script = f"<script>window.RP_ALBUM = {config};</script>\n"
     needle = '<script src="app.js'
@@ -93,7 +104,7 @@ def link_or_copy(src: Path, dst: Path) -> None:
 
 def create_share(source_build: str | Path | list[str | Path], albums: list[str], label: str,
                  sub: str = "", url: str = "", days: int | None = None,
-                 expires: str | None = None) -> dict:
+                 expires: str | None = None, label_en: str = "", sub_en: str = "") -> dict:
     """Materialise one share and register it. Returns the registry entry.
 
     `source_build` may be a list of build dirs: an album's photos can live in
@@ -134,8 +145,8 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
     dst = SHARES / token
     (dst / "photos").mkdir(parents=True, exist_ok=False)
 
-    (dst / "index.html").write_text(make_index(label, gallery_slug, sub, url))
-    for asset in ("viewer.js", "app.js", "style.css", "albums.json"):
+    (dst / "index.html").write_text(make_index(label, gallery_slug, sub, url, label_en, sub_en))
+    for asset in ("viewer.js", "xr.js", "app.js", "style.css", "albums.json"):
         shutil.copy2(WEB / asset, dst / asset)
     # Album labels of private albums must not leak: keep public ones + this share's.
     try:
@@ -154,7 +165,7 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
 
     for photo, build in entries:
         src_dir = build / "photos" / photo["id"]
-        for name in PHOTO_FILES:
+        for name in photo_files(src_dir):
             if (src_dir / name).exists():
                 link_or_copy(src_dir / name, dst / "photos" / photo["id"] / name)
     (dst / "photos" / "manifest.json").write_text(json.dumps(photos, indent=1) + "\n")
@@ -166,7 +177,9 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
         "token": token,
         "albums": albums,
         "label": label,
+        "label_en": label_en,
         "sub": sub,
+        "sub_en": sub_en,
         "url": url,
         "photos": len(photos),
         "created": iso(datetime.now(TZ)),
@@ -224,7 +237,9 @@ def refresh_share(entry: dict) -> bool:
     """Re-copy index and web assets so an existing share picks up the current design.
 
     Photos, manifest and the filtered albums.json stay untouched: the link keeps
-    its token, its expiry and its exact photo set.
+    its token, its expiry and its exact photo set. A re-render can change the
+    number of object mattes, though, so missing per-photo assets are topped up
+    and each row's ``masks`` count is refreshed from its own meta.json.
     """
     dst = SHARES / entry["token"]
     if not dst.is_dir():
@@ -232,11 +247,39 @@ def refresh_share(entry: dict) -> bool:
     albums = entry.get("albums") or []
     gallery_slug = albums[0] if len(albums) == 1 else "all"
     (dst / "index.html").write_text(
-        make_index(entry["label"], gallery_slug, entry.get("sub", ""), entry.get("url", "")))
-    for asset in ("viewer.js", "app.js", "style.css"):
+        make_index(entry["label"], gallery_slug, entry.get("sub", ""), entry.get("url", ""),
+                   entry.get("label_en", ""), entry.get("sub_en", "")))
+    for asset in ("viewer.js", "xr.js", "app.js", "style.css"):
         source = WEB / asset
         if source.exists():
             shutil.copy2(source, dst / asset)
+    manifest_file = dst / "photos" / "manifest.json"
+    try:
+        photos = json.loads(manifest_file.read_text())
+    except (OSError, ValueError):
+        photos = []
+    changed = False
+    for photo in photos:
+        target = dst / "photos" / photo["id"]
+        if not target.is_dir():
+            continue
+        for build in BUILDS:
+            source = build / "photos" / photo["id"]
+            if not source.is_dir():
+                continue
+            for name in photo_files(source):
+                if not (target / name).exists() and (source / name).exists():
+                    link_or_copy(source / name, target / name)
+            break
+        try:
+            meta = json.loads((target / "meta.json").read_text())
+        except (OSError, ValueError):
+            meta = {}
+        if "masks" in meta and photo.get("masks") != meta["masks"]:
+            photo["masks"] = meta["masks"]
+            changed = True
+    if changed and photos:
+        manifest_file.write_text(json.dumps(photos, indent=1) + "\n")
     for path in [dst, *dst.rglob("*")]:
         os.chmod(path, 0o755 if path.is_dir() else 0o644)
     return True

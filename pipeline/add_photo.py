@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import albums as album_rules  # noqa: E402
 import library  # noqa: E402
+from capture import capture_time  # noqa: E402
 from render import NotStereo, render_fallback, render_photo  # noqa: E402
 
 REPO = Path(os.environ.get("RP_REPO", Path(__file__).resolve().parent.parent))
@@ -61,7 +62,7 @@ def main() -> int:
         if not src.is_file():
             print(f"skip missing {src}", file=sys.stderr)
             continue
-        base = datetime.fromtimestamp(src.stat().st_mtime)
+        base = capture_time(src)
         mtime_id = base.strftime("%Y%m%d-%H%M%S")
         pid = mtime_id if mtime_id not in taken else next_id(base, taken)
         taken.add(pid)
@@ -109,7 +110,15 @@ def main() -> int:
     score_ok = score_run.returncode == 0
     deploy_ok, deploy_message = True, ""
     if args.visibility == "public":
-        deploy_ok, deploy_message = library.deploy()
+        # A new/changed public album needs its cover before the deploy gate runs
+        # (deploy.py verifies every published album's cover).
+        covers_run = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parent / "covers.py"),
+             "--build", str(tree)], check=False)
+        if covers_run.returncode != 0:
+            deploy_ok, deploy_message = False, "Cover-Neuerzeugung fehlgeschlagen"
+        else:
+            deploy_ok, deploy_message = library.deploy()
         print(f"deploy {'OK' if deploy_ok else 'FAIL'}: {deploy_message}")
     payload.update({"score_ok": score_ok, "deploy_ok": deploy_ok,
                     "deploy_message": deploy_message})

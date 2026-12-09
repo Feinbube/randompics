@@ -3,88 +3,212 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>randompics.de · Stereofotos</title>
-<meta name="description" content="Stereofotos aus Valencia, in zwei Alben — als 2.5D-Ansicht und als SBS-Paar für 3D-Brillen im Browser.">
+<title>randompics.de · Stereofotos in 3D</title>
+<meta name="description" content="Stereofotos mit echter Tiefe: jedes Bild aus zwei Objektiven, im Browser als bewegliche 2.5D-Ansicht und als SBS-Paar für 3D-Brillen.">
+<meta name="theme-color" content="#0c0c0e">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=20261127d">
+<link rel="stylesheet" href="style.css?v=20261207c">
+<script>
+  // Pick the language before the first paint: explicit choice, else the
+  // browser's preferred language, else English.
+  (function () {
+    var lang = "en";
+    try {
+      var saved = localStorage.getItem("rp-lang");
+      if (saved === "de" || saved === "en") lang = saved;
+      else {
+        var tags = navigator.languages && navigator.languages.length
+          ? navigator.languages : [navigator.language || ""];
+        for (var i = 0; i < tags.length; i += 1) {
+          var two = String(tags[i]).slice(0, 2).toLowerCase();
+          if (two === "de" || two === "en") { lang = two; break; }
+        }
+      }
+    } catch (error) { /* storage disabled */ }
+    window.RP_LANG = lang;
+    document.documentElement.lang = lang;
+  })();
+</script>
 </head>
 <body>
 
 <section id="albums-view">
-  <header class="hero">
+  <header class="hero" id="hero">
+    <img class="hero-still" id="hero-still" alt="" hidden>
+    <canvas class="hero-canvas" id="hero-canvas" aria-hidden="true"></canvas>
+    <div class="hero-shade" aria-hidden="true"></div>
+
+    <nav class="topbar" aria-label="Seite" data-i18n-aria="navPage">
+      <a class="wordmark" href="#" aria-label="randompics.de – Startseite" data-i18n-aria="wordmarkHome">
+        <span class="wordmark-glyph" aria-hidden="true"><i></i><i></i></span>
+        randompics
+      </a>
+      <span class="topbar-end">
+        <span class="topbar-links">
+          <a href="#collection" data-scroll="collection" data-i18n="navAlbums">Alben</a>
+          <a href="#how" data-scroll="how" data-i18n="navHow">Wie es funktioniert</a>
+        </span>
+        <span class="lang-switch" role="group" aria-label="Sprache" data-i18n-aria="langLabel">
+          <button type="button" data-lang="de" aria-pressed="false">DE</button>
+          <button type="button" data-lang="en" aria-pressed="false">EN</button>
+        </span>
+      </span>
+    </nav>
+
     <div class="hero-copy">
-      <p class="eyebrow">Ein Fotobuch</p>
-      <h1>Valencia</h1>
-      <p class="dates">1. November 2026 · L'Oceanogràfic &amp; Ciutat de les Arts</p>
-      <p class="lede"><strong><span id="total">130</span> Stereofotos</strong>, gesammelt an einem
-        Tag zwischen Aquarien, weißen Bögen und Abendlicht.</p>
-      <p class="hint3d"><strong>Alle Fotos sind 3D.</strong> Maus bewegen oder Handy neigen
-        für den Tiefeneffekt · die 3D-Brille zeigt das Stereopaar (SBS).</p>
+      <p class="eyebrow"><span class="pill3d">3D</span> <span data-i18n="eyebrow">Stereofotografie</span></p>
+      <h1 data-i18n-html="heroTitle">Fotos mit <span class="ana" data-text="Tiefe">Tiefe</span></h1>
+      <p class="lede" data-i18n-html="heroLede"><strong><span id="total">–</span> Stereofotos</strong> in
+        <span id="album-total">–</span> Alben. Jedes Bild ist mit zwei Objektiven aufgenommen —
+        hier wird daraus ein Raum, in den du hineinschauen kannst.</p>
+      <div class="hero-actions">
+        <a class="button primary" href="#album=all" data-i18n-html="heroCtaAll"><span>Alle <span id="cta-total">–</span> Fotos in 3D</span></a>
+        <a class="button ghost" href="#collection" data-scroll="collection" data-i18n="heroCtaAlbums">Alben ansehen</a>
+      </div>
     </div>
-    <figure class="hero-demo">
-      <div class="wiggle" data-photo="20261101-105707"></div>
-      <figcaption>Stereopaar · linkes und rechtes Auge im Wechsel — daraus entsteht die 2.5D-Tiefe</figcaption>
-    </figure>
+
+    <div class="hero-foot">
+      <p class="hero-hint" id="hero-hint">
+        <span class="hint-desktop"><span class="hint-arrows" aria-hidden="true">◂ ▸</span> <span data-i18n="heroHintDesktop">Maus bewegen – das Bild hat Tiefe</span></span>
+        <span class="hint-touch" data-i18n="heroHintTouch">Handy neigen oder Bild berühren – das Bild hat Tiefe</span>
+      </p>
+      <button type="button" class="button ghost small tilt-button" data-tilt hidden data-i18n="tiltEnable">Neigen aktivieren</button>
+      <a class="hero-credit" id="hero-credit" href="#" hidden></a>
+    </div>
   </header>
 
-  <main id="album-cards" class="album-cards" aria-label="Alben"></main>
+  <main>
+    <section class="section albums-section" id="collection" aria-labelledby="albums-title">
+      <div class="section-head">
+        <div>
+          <p class="kicker" data-i18n="collectionKicker">Sammlung</p>
+          <h2 id="albums-title" data-i18n="collectionTitle">Alben</h2>
+        </div>
+        <p class="section-note hint-desktop" data-i18n="collectionNote">Zeige auf ein Album, um hineinzuschauen.</p>
+      </div>
+      <div id="album-cards" class="album-cards" aria-label="Alben" data-i18n-aria="collectionTitle"></div>
+      <p class="all-link"><a class="button ghost" href="#album=all" data-i18n="allPhotosLink">Alle Fotos ansehen →</a></p>
+    </section>
 
-  <p class="all-link"><a href="#album=all">Alle <span id="cta-total">130</span> Fotos ansehen →</a></p>
+    <section class="section how" id="how" aria-labelledby="how-title" hidden>
+      <div class="section-head">
+        <div>
+          <p class="kicker" data-i18n="howKicker">Wie es funktioniert</p>
+          <h2 id="how-title" data-i18n="howTitle">Aus zwei Augen wird ein Raum</h2>
+        </div>
+      </div>
+      <ol class="steps">
+        <li class="step">
+          <figure class="step-media wiggle" id="how-pair" aria-hidden="true"></figure>
+          <span class="step-no">1</span>
+          <h3 data-i18n="howStep1Title">Zwei Augen</h3>
+          <p data-i18n="howStep1Text">Eine Stereokamera nimmt jede Szene zweimal auf – ein Bild pro Auge, wenige
+            Zentimeter versetzt. Im Wechsel gezeigt, springt die Tiefe sofort ins Auge.</p>
+        </li>
+        <li class="step">
+          <figure class="step-media" id="how-depth" aria-hidden="true"></figure>
+          <span class="step-no">2</span>
+          <h3 data-i18n="howStep2Title">Tiefenkarte</h3>
+          <p data-i18n="howStep2Text">Depth Anything V2 schätzt für jeden Bildpunkt die Entfernung des
+            linken Auges: hell ist nah, dunkel ist fern.</p>
+        </li>
+        <li class="step">
+          <figure class="step-media" id="how-plate" aria-hidden="true"></figure>
+          <span class="step-no">3</span>
+          <h3 data-i18n="howStep3Title">Vier Tiefenebenen</h3>
+          <p data-i18n="howStep3Text">Aus der Tiefenkarte werden vier Schichten. Die fernste wird zu einem
+            Hintergrundbild gerechnet, aus dem alle Objekte entfernt sind; die drei vorderen Ebenen liegen
+            als saubere Masken darüber. An jeder Silhouette bleibt so der echte Hintergrund stehen –
+            kein heller Saum, kein Loch.</p>
+        </li>
+        <li class="step">
+          <figure class="step-media" id="how-live" aria-hidden="true">
+            <canvas id="how-canvas"></canvas>
+          </figure>
+          <span class="step-no">4</span>
+          <h3 data-i18n="howStep4Title">Raum im Browser</h3>
+          <p data-i18n="howStep4Text">Zeigst du mit der Maus, fährt eine virtuelle Kamera durch die Ebenen.
+            Sie bewegt sich nur so weit, wie das echte Stereopaar reicht, und blendet am Ende auf das rechte
+            Auge um – die freigelegte Seite zeigt also echte Pixel.</p>
+        </li>
+      </ol>
+      <ul class="modes" aria-label="Ansichten im Foto" data-i18n-aria="howModesLabel">
+        <li><strong>2.5D</strong> <span data-i18n="howMode1">Maus bewegen oder Handy neigen, Tiefe stufenlos regeln</span></li>
+        <li><strong data-i18n="depthMap">Tiefenkarte</strong> <span data-i18n="howMode2">sieh, wie die Software die Szene vermessen hat</span></li>
+        <li><strong>SBS</strong> <span data-i18n="howMode3">das originale Stereopaar für XREAL, VR und 3D-TV</span></li>
+      </ul>
+    </section>
+  </main>
 
-  <footer class="hero-foot">
-    <span>Fotos: Frank Feinbube</span>
-    <span>Tiefe: Depth Anything V2, gerendert als Mesh im Browser</span>
+  <footer class="site-foot">
+    <span class="wordmark small"><span class="wordmark-glyph" aria-hidden="true"><i></i><i></i></span>randompics.de</span>
+    <span data-i18n="footerCredit">Fotos: Frank Feinbube</span>
+    <span data-i18n="footerDepth">Tiefe: Depth Anything V2, vier Ebenen über einem gerechneten Hintergrund</span>
   </footer>
 </section>
 
 <section id="gallery-view" hidden>
   <header class="gallery-head">
-    <a class="back" href="#">← Alben</a>
-    <div>
-      <h2 id="album-title">Album</h2>
-      <p id="album-sub"></p>
+    <div class="gallery-bar">
+      <a class="back" href="#" data-i18n="backAll">← Alle Alben</a>
+      <span class="lang-switch" role="group" aria-label="Sprache" data-i18n-aria="langLabel">
+        <button type="button" data-lang="de" aria-pressed="false">DE</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </span>
     </div>
+    <h2 id="album-title">Album</h2>
+    <p id="album-sub"></p>
+    <p class="gallery-hint"><span class="pill3d">3D</span>
+      <span class="hint-desktop" data-i18n="galleryHintDesktop">Zeige auf ein Foto für die Tiefe, klicke für die große Ansicht.</span>
+      <span class="hint-touch" data-i18n="galleryHintTouch">Tippe auf ein Foto für die große 3D-Ansicht.</span></p>
   </header>
 
-  <nav id="albums" class="albums" aria-label="Alben"></nav>
-  <main id="grid" class="grid" aria-label="Fotogalerie"></main>
+  <nav id="albums" class="albums" aria-label="Alben" data-i18n-aria="navAlbums"></nav>
+  <main id="grid" class="grid" aria-label="Fotogalerie" data-i18n-aria="photoGallery"></main>
 
-  <footer class="foot">
-    <span>Fotos: Frank Feinbube · November 2026</span>
-    <span>Stereo-Depth: Depth Anything V2 · Mesh im Browser</span>
+  <footer class="site-foot">
+    <span class="wordmark small"><span class="wordmark-glyph" aria-hidden="true"><i></i><i></i></span>randompics.de</span>
+    <span data-i18n="footerCredit">Fotos: Frank Feinbube</span>
+    <span data-i18n="footerDepthShort">Stereo-Tiefe: Depth Anything V2 · vier Ebenen im Browser</span>
   </footer>
 </section>
 
 <div id="viewer" class="viewer" hidden>
-  <canvas id="view" aria-label="2.5D-Ansicht des Stereofotos"></canvas>
+  <canvas id="view" aria-label="2.5D-Ansicht des Stereofotos" data-i18n-aria="viewAria"></canvas>
+  <canvas id="xrview" class="xr-canvas" aria-hidden="true" hidden></canvas>
   <img id="fallback" alt="" hidden>
 
   <header class="hud hud-top">
-    <h2 id="title">Foto</h2>
+    <h2 id="title" data-i18n="photo">Foto</h2>
     <p id="source"></p>
+    <p id="vr-note" class="vr-note" hidden></p>
   </header>
 
-  <div id="loading" class="loading">lädt …</div>
+  <div id="loading" class="loading" data-i18n="loading">lädt …</div>
 
-  <nav class="hud hud-bottom" aria-label="Ansicht steuern">
-    <button id="prev" class="ctl btn" aria-label="Vorheriges Foto">←</button>
-    <label class="ctl">
-      <span>Tiefe</span>
+  <nav class="hud hud-bottom" aria-label="Ansicht steuern" data-i18n-aria="viewerNav">
+    <button id="prev" class="ctl btn icon" aria-label="Vorheriges Foto" data-i18n-aria="prevPhoto">←</button>
+    <label class="ctl range">
+      <span data-i18n="depth">Tiefe</span>
       <input id="strength" type="range" min="0" max="200" value="100" step="5">
     </label>
-    <button id="sway" class="ctl btn" aria-pressed="true">Bewegung</button>
-    <button id="depth" class="ctl btn" aria-pressed="false">Tiefenkarte</button>
-    <button id="sbs" class="ctl btn" aria-pressed="false" title="Side-by-Side für XREAL und 3D-Displays">3D-Brille</button>
-    <button id="full" class="ctl btn">Vollbild</button>
-    <button id="next" class="ctl btn" aria-label="Nächstes Foto">→</button>
-    <button id="close" class="ctl btn" aria-label="Zurück zur Übersicht">✕</button>
+    <button id="sway" class="ctl btn" aria-pressed="true" data-i18n="sway">Bewegung</button>
+    <button class="ctl btn tilt-button" data-tilt hidden data-i18n="tilt">Neigen</button>
+    <button id="depth" class="ctl btn" aria-pressed="false" data-i18n="depthMap">Tiefenkarte</button>
+    <button id="sbs" class="ctl btn" aria-pressed="false" title="Side-by-Side für XREAL, VR-Brillen und 3D-Displays" data-i18n-title="sbsTitle">SBS</button>
+    <button id="xr" class="ctl btn" aria-pressed="false" hidden title="Immersive WebXR-Ansicht mit Tiefenwirkung (Quest, Pico, Android XR)" data-i18n-title="xrTitle">VR</button>
+    <button id="xrraw" class="ctl btn" aria-pressed="false" hidden title="Original-Stereopaar je Auge, ohne Tiefenrechnung (WebXR)" data-i18n-title="xrRawTitle">VR roh</button>
+    <button id="full" class="ctl btn" data-i18n="fullscreen">Vollbild</button>
+    <button id="next" class="ctl btn icon" aria-label="Nächstes Foto" data-i18n-aria="nextPhoto">→</button>
+    <button id="close" class="ctl btn icon" aria-label="Zurück zur Übersicht" data-i18n-aria="closeViewer">✕</button>
   </nav>
 
-  <p id="hint" class="hint hud">Maus bewegen · ← → · „3D-Brille" = SBS für XREAL · Esc = zurück</p>
-  <img id="sbsview" alt="Original-Stereobild, Seite an Seite" hidden>
+  <p id="hint" class="hint hud" data-i18n="viewerHint">Maus bewegen für Tiefe · ← → blättern · Umschalt + ← → umschauen · Esc = zurück</p>
+  <img id="sbsview" alt="Original-Stereobild, Seite an Seite" data-i18n-alt="sbsAlt" draggable="false" hidden>
 </div>
 
-<script src="viewer.js?v=20261127d"></script>
-<script src="app.js?v=20261127d"></script>
+<script src="viewer.js?v=20261210a"></script>
+<script src="xr.js?v=20261207a"></script>
+<script src="app.js?v=20261209x"></script>
 </body>
 </html>

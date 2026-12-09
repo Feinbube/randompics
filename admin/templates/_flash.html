@@ -1,0 +1,20 @@
+{% with messages = get_flashed_messages(with_categories=true) %}
+{% if messages %}
+<div class="flashes">
+  {% for category, message in messages %}
+  <div class="flash {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">
+    <span aria-hidden="true">{{ '⛔' if category == 'error' else '✅' }}</span>
+    <p>{{ message }}</p>
+    {% if category == 'error' and 'Deploy' in message %}
+    <form method="post" action="/admin/deploy">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ back|default('') }}">
+      <button type="submit" class="small">Deploy erneut versuchen</button>
+    </form>
+    {% endif %}
+    <button type="button" class="flash-close" aria-label="Meldung schließen">✕</button>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endwith %}

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>3D test images · randompics.de</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #111; color: #eee; font: 16px/1.55 system-ui, -apple-system, Segoe UI, sans-serif; }
+    main { max-width: 1100px; margin: 0 auto; padding: 2rem 1.1rem 4rem; }
+    h1 { font-size: clamp(1.6rem, 4vw, 2.5rem); margin: 0 0 .35rem; }
+    .lede { color: #bbb; max-width: 75ch; }
+    .steps { background: #1c1c1c; border: 1px solid #333; border-radius: 12px; padding: 1rem 1.2rem; margin: 1.4rem 0 2rem; }
+    .steps strong { color: #fff; }
+    .steps ol { margin: .6rem 0 0; padding-left: 1.3rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.3rem; }
+    .card { background: #191919; border: 1px solid #333; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
+    .card img { display: block; width: 100%; height: auto; background: #000; }
+    .card-body { padding: .85rem 1rem 1rem; display: flex; flex-direction: column; gap: .35rem; flex: 1; }
+    .card h2 { font-size: 1.05rem; margin: 0; }
+    .meta { color: #aaa; font-size: .88rem; }
+    .desc { color: #ccc; font-size: .92rem; margin: 0; }
+    .links { margin-top: auto; display: flex; flex-wrap: wrap; gap: .65rem; padding-top: .5rem; }
+    a { color: #8fc8ff; }
+    .links a { display: inline-block; padding: .45rem .7rem; border: 1px solid #3d5a75; border-radius: 8px; text-decoration: none; }
+    .links a:hover { background: #223447; }
+    .note { border-left: 3px solid #8fc8ff; padding: .6rem .9rem; color: #ccc; background: #171f27; margin: 1rem 0; }
+    .foot { color: #888; font-size: .85rem; margin-top: 2.2rem; }
+    code { color: #eee; background: #222; padding: .1rem .3rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>3D test images</h1>
+  <p class="lede">One public Beam Pro photo in several SBS layouts and resolutions, for testing the XREAL Air 2 Ultra with the Beam Pro and for comparing how the browser scales the pair.</p>
+
+  <p style="margin:1rem 0 0"><a href="compare.html" style="display:inline-block;padding:.7rem 1rem;border:1px solid #3d5a75;border-radius:9px;text-decoration:none;font-weight:600">▶ Auto-compare all versions in fullscreen</a> <a href="compare.html?set=window" style="display:inline-block;padding:.7rem 1rem;border:1px solid #3d5a75;border-radius:9px;text-decoration:none;font-weight:600">▶ Window-out series (±20–100)</a> <a href="compare.html?set=frame" style="display:inline-block;padding:.7rem 1rem;border:1px solid #3d5a75;border-radius:9px;text-decoration:none;font-weight:600">▶ Normal 4:3 frame series</a></p>
+
+  <div class="steps">
+    <strong>Test procedure</strong>
+    <ol>
+      <li>On the Beam Pro, enable <strong>My Glasses → Default Air Casting</strong>.</li>
+      <li>Open one image below in the Beam browser, then enable fullscreen.</li>
+      <li>On the glasses hold <strong>Power + Brightness +</strong> together until the beep.</li>
+      <li>Cover one eye: if you still see both halves, 3D is not active. If each eye sees one half, the 3D split is working.</li>
+    </ol>
+  </div>
+
+  <p class="note"><strong>Resolution note:</strong> the Beam Pro panel is 2400×1080. A Full-SBS 3840×1080 file cannot fit 1:1 on that panel; it is the signal shape the glasses expect and will be scaled. Use the <strong>2400×1080</strong> or <strong>Half-SBS</strong> version if you want a 1:1 panel fit.</p>
+
+  <div class="grid">
+    <article class="card">
+      <img src="testcard-full-sbs-3840x1080.jpg" alt="Full SBS eye test card" loading="lazy">
+      <div class="card-body">
+        <h2>Eye test card — Full SBS</h2>
+        <div class="meta">3840×1080 · 1920×1080 per eye</div>
+        <p class="desc">First check: LEFT should appear only to the left eye, RIGHT only to the right. The rings should sit on top of each other.</p>
+        <div class="links"><a href="testcard-full-sbs-3840x1080.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="testcard-beam-sbs-2400x1080.jpg" alt="Beam-sized SBS eye test card" loading="lazy">
+      <div class="card-body">
+        <h2>Eye test card — Beam size</h2>
+        <div class="meta">2400×1080 · 1200×1080 per eye</div>
+        <p class="desc">Same test, sized exactly to the Beam Pro panel for a 1:1 browser fit.</p>
+        <div class="links"><a href="testcard-beam-sbs-2400x1080.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="raw-beam-sbs-7680x2880.jpg" alt="Raw Beam Pro SBS pair" loading="lazy">
+      <div class="card-body">
+        <h2>Raw Beam Pro pair</h2>
+        <div class="meta">7680×2880 · 3840×2880 per eye</div>
+        <p class="desc">The original file, exactly as the Beam Pro camera wrote it. Best reference; for the Beam photo viewer/open in a 3D player.</p>
+        <div class="links"><a href="raw-beam-sbs-7680x2880.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="full-sbs-3840x1080-crop.jpg" alt="Full SBS 3840x1080 cropped pair" loading="lazy">
+      <div class="card-body">
+        <h2>Full SBS — crop</h2>
+        <div class="meta">3840×1080 · 1920×1080 per eye</div>
+        <p class="desc">16:9 crop of each eye; fills each eye completely. This is the standard Full-SBS shape.</p>
+        <div class="links"><a href="full-sbs-3840x1080-crop.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="full-sbs-3840x1080-letterbox.jpg" alt="Full SBS 3840x1080 letterboxed pair" loading="lazy">
+      <div class="card-body">
+        <h2>Full SBS — letterbox</h2>
+        <div class="meta">3840×1080 · 1920×1080 per eye</div>
+        <p class="desc">Whole 4:3 frame preserved, with black side bars inside each eye. Use this if the crop removes too much.</p>
+        <div class="links"><a href="full-sbs-3840x1080-letterbox.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="beam-sbs-2400x1080.jpg" alt="Beam Pro panel-sized SBS pair" loading="lazy">
+      <div class="card-body">
+        <h2>Beam-panel SBS</h2>
+        <div class="meta">2400×1080 · 1200×1080 per eye</div>
+        <p class="desc">Exactly the Beam Pro panel width; no horizontal browser scaling. Try this first for a clean fullscreen fit.</p>
+        <div class="links"><a href="beam-sbs-2400x1080.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="half-sbs-1920x1080.jpg" alt="Half SBS 1920x1080 pair" loading="lazy">
+      <div class="card-body">
+        <h2>Half SBS</h2>
+        <div class="meta">1920×1080 · 960×1080 per eye</div>
+        <p class="desc">For players/settings that expect Half-SBS. Each eye is squeezed horizontally and expanded by the 3D mode.</p>
+        <div class="links"><a href="half-sbs-1920x1080.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="web-sbs-2560x955.jpg" alt="Current randompics SBS output" loading="lazy">
+      <div class="card-body">
+        <h2>Current page output</h2>
+        <div class="meta">2560×955 · 1280×955 per eye</div>
+        <p class="desc">What the website’s existing SBS button serves, including its rectified right eye. Baseline comparison.</p>
+        <div class="links"><a href="web-sbs-2560x955.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+  </div>
+
+  <h2 style="margin:2.4rem 0 .3rem;font-size:1.45rem">Depth, size and window</h2>
+  <p class="lede">If the photo seems to float too close, these variants test the two controls that matter: image size and stereo-window offset. <code>scale-80</code> makes the image subtend a smaller angle; <code>window-out-40</code> pushes the scene behind the screen; <code>window-in-40</code> is the opposite control.</p>
+
+  <div class="grid">
+    <article class="card">
+      <img src="beam-sbs-2400x1080-raw-aspect.jpg" alt="Beam-sized SBS pair preserving 4:3 aspect" loading="lazy">
+      <div class="card-body">
+        <h2>Beam size — 4:3 frame</h2>
+        <div class="meta">2400×1080 · 1200×900 per eye</div>
+        <p class="desc">Whole 4:3 image with black top/bottom bars, matching the raw Beam-proportion view.</p>
+        <div class="links"><a href="viewer.html?src=beam-sbs-2400x1080-raw-aspect.jpg">Fullscreen</a><a href="beam-sbs-2400x1080-raw-aspect.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="beam-sbs-2400x1080-scale-80.jpg" alt="Beam-sized SBS pair scaled to 80 percent" loading="lazy">
+      <div class="card-body">
+        <h2>Beam size — 80 % scale</h2>
+        <div class="meta">2400×1080 · 960×864 per eye</div>
+        <p class="desc">Same pair, smaller in the panel. Try this if the image feels like it is only centimetres from your face.</p>
+        <div class="links"><a href="viewer.html?src=beam-sbs-2400x1080-scale-80.jpg">Fullscreen</a><a href="beam-sbs-2400x1080-scale-80.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="beam-sbs-2400x1080-window-out-40.jpg" alt="Beam-sized SBS pair with outward stereo window shift" loading="lazy">
+      <div class="card-body">
+        <h2>Beam size — window out</h2>
+        <div class="meta">2400×1080 · pushed back ~60 px</div>
+        <p class="desc">Eyes shifted outward. The whole scene should sit farther behind the screen; if it still floats close, try this first.</p>
+        <div class="links"><a href="viewer.html?src=beam-sbs-2400x1080-window-out-40.jpg">Fullscreen</a><a href="beam-sbs-2400x1080-window-out-40.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="beam-sbs-2400x1080-window-in-40.jpg" alt="Beam-sized SBS pair with inward stereo window shift" loading="lazy">
+      <div class="card-body">
+        <h2>Beam size — window in</h2>
+        <div class="meta">2400×1080 · pulled forward ~60 px</div>
+        <p class="desc">Opposite control. If window-out is too far, this brings the scene back toward the screen plane.</p>
+        <div class="links"><a href="viewer.html?src=beam-sbs-2400x1080-window-in-40.jpg">Fullscreen</a><a href="beam-sbs-2400x1080-window-in-40.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="full-sbs-3840x1080-scale-80.jpg" alt="Full SBS pair scaled to 80 percent" loading="lazy">
+      <div class="card-body">
+        <h2>Full SBS — 80 % scale</h2>
+        <div class="meta">3840×1080 · 1536×864 per eye</div>
+        <p class="desc">Full-width signal with the same smaller image; use if the glasses are happiest with 3840-wide input.</p>
+        <div class="links"><a href="viewer.html?src=full-sbs-3840x1080-scale-80.jpg">Fullscreen</a><a href="full-sbs-3840x1080-scale-80.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+
+    <article class="card">
+      <img src="full-sbs-3840x1080-window-out-40.jpg" alt="Full SBS pair with outward stereo window shift" loading="lazy">
+      <div class="card-body">
+        <h2>Full SBS — window out</h2>
+        <div class="meta">3840×1080 · pushed back ~80 px</div>
+        <p class="desc">Full-width version of the outward window test.</p>
+        <div class="links"><a href="viewer.html?src=full-sbs-3840x1080-window-out-40.jpg">Fullscreen</a><a href="full-sbs-3840x1080-window-out-40.jpg" target="_blank" rel="noopener">Open image</a></div>
+      </div>
+    </article>
+  </div>
+
+  <p class="note"><strong>Browser bar:</strong> a web page cannot hide browser chrome with CSS. Use the <strong>Fullscreen</strong> link above after a tap; if the Beam browser still shows its bar, add this page to the Beam home screen and open it as a standalone window, or use the Beam photo viewer for the raw file.</p>
+
+  <p class="foot">Public test page, not linked from the gallery. Photo: Ciutat de les Arts i les Ciències, València. No index.</p>
+</main>
+</body>
+</html>
