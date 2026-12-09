@@ -1,0 +1,14 @@
+{
+  "width": 1888,
+  "height": 1408,
+  "depth_width": 944,
+  "depth_height": 704,
+  "rectified": true,
+  "anchor": 0.1569,
+  "disparity_px": 62.9,
+  "masks": 4,
+  "mask_bg": 67.0,
+  "matte": "gpu",
+  "plate": "lama",
+  "depth_source": "dav2"
+}

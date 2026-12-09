@@ -38,7 +38,30 @@ of them on the ear's upper rim.**
 | `fix_abc.jpg` | the three viewer-side candidates (C shipped, A slope clamp, B rigid per-matte) side by side — they are indistinguishable, which is why all three were rejected |
 | `depthview_crop.jpg` | the live depth-map view after the clamp was removed: smooth, no stripes |
 
+## The four hard cases (added 2026-12-11)
+
+Full assets (scene, right eye, plate, depth, depth-bg, masks, meta) for the photos whose defects the
+shipped tools could not fix. `depth.jpg` here is the **original, pre-repair** map, so each defect is
+reproducible; the deployed site already carries a repaired version for two of them.
+
+| photo | reproduces | numbers in this directory |
+|---|---|---|
+| `20250427-134006` | tusks tear at both cursor extremes; the foreground rock in the lower-left **cannot** be repaired — its depth (178.6) equals the ground beside it (176.1), so there is no edge to segment or repair | folds 8 413, bare 7 316 |
+| `20250427-150057` | worst fold count in the library | folds 46 697, bare 44 102 |
+| `20250427-150053` | second worst | folds 41 323, bare 41 280 |
+| `20240907-133127` | largest remaining enclosed-matte holes | holes 2 995 (mask2), folds 4 926 |
+
+Reproduce with the reviewed tools, no GPU and no render:
+
+```
+python pipeline/qa.py examples/20250427-150057
+python pipeline/repair_depth.py examples/20250427-150057 --mode lipschitz --min-px 150 --rounds 6
+```
+
+The repair is expected to be worse here than on the photos already deployed: `150057`/`150053` are the
+cases where it plateaued, and `134006`'s lower-left corner is the documented dead end.
+
 ## What is *not* here
 
-No other photo from the library, and no personal photo beyond this statue. The sample images
-under `web/test3d/` were removed from the snapshot for the same reason.
+No other photo from the library. The sample images under `web/test3d/` were removed from the snapshot
+because they were 26 personal holiday photos.
