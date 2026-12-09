@@ -269,8 +269,19 @@ const state = {
 
 const photoUrl = (id, file, v) => `photos/${id}/${file}${v ? `?v=${v}` : ""}`;
 
+// Every decoded scene/depth/matte stays referenced by this cache, so without a
+// bound a long browsing session grows by ~25 MB per photo and phones get
+// their tab killed. Keep the most recently used entries only (a photo plus
+// its neighbours and layers is ~30 entries).
+const IMAGE_CACHE_LIMIT = 64;
+
 function loadImage(src) {
-  if (state.cache.has(src)) return state.cache.get(src);
+  if (state.cache.has(src)) {
+    const hit = state.cache.get(src);
+    state.cache.delete(src);   // re-insert: Map order is the LRU order
+    state.cache.set(src, hit);
+    return hit;
+  }
   const promise = new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
@@ -281,6 +292,9 @@ function loadImage(src) {
     img.src = src;
   });
   state.cache.set(src, promise);
+  while (state.cache.size > IMAGE_CACHE_LIMIT) {
+    state.cache.delete(state.cache.keys().next().value);
+  }
   return promise;
 }
 
@@ -321,7 +335,7 @@ function renderGrid() {
     tile.setAttribute("aria-label", `${t("photoAria")(photoDate(photo.id))}${photo.ok ? ", 3D" : ""}`);
 
     const img = el("img");
-    img.src = photoUrl(photo.id, "thumb.jpg");
+    img.src = photoUrl(photo.id, "thumb.jpg", photo.v);
     img.alt = "";
     img.loading = "lazy";
     img.decoding = "async";
@@ -510,9 +524,9 @@ async function mountHow() {
     // No stereo pair (flat photo or a share without thumbs): show the left eye.
     pairBox.classList.remove("wiggle");
     pair.onerror = null;
-    pair.src = photoUrl(photo.id, "thumb.jpg");
+    pair.src = photoUrl(photo.id, "thumb.jpg", photo.v);
   };
-  pair.src = photoUrl(photo.id, photo.single ? "thumb.jpg" : "thumb_sbs.jpg");
+  pair.src = photoUrl(photo.id, photo.single ? "thumb.jpg" : "thumb_sbs.jpg", photo.v);
   if (photo.single) pairBox.classList.remove("wiggle");
   pairBox.dataset.label = t("leftRightEye");
   pairBox.appendChild(pair);
@@ -535,7 +549,7 @@ async function mountHow() {
   plateImg.onerror = () => {
     plateBox.hidden = true;
   };
-  plateImg.src = photoUrl(photo.id, "scene-bg.jpg");
+  plateImg.src = photoUrl(photo.id, "scene-bg.jpg", photo.v);
   plateBox.dataset.label = t("plateLabel");
   plateBox.appendChild(plateImg);
 
@@ -572,7 +586,7 @@ async function mountHow() {
         })
         .catch(() => {});
     } catch (error) {
-      canvas.replaceWith(Object.assign(el("img"), { src: photoUrl(photo.id, "thumb.jpg"), alt: "" }));
+      canvas.replaceWith(Object.assign(el("img"), { src: photoUrl(photo.id, "thumb.jpg", photo.v), alt: "" }));
     }
   });
   liveBox.addEventListener("pointermove", (event) => {
@@ -835,11 +849,15 @@ function loadRightEye(photo) {
 // file is missing (older build, share snapshot) the viewer keeps the
 // single-layer mesh, so nothing breaks.
 function maskCount(photo) {
+  // meta.masks == 0 is a photo without separable objects: no layers at all.
+  // Only a manifest that predates the field (undefined) gets the legacy guess.
+  if (photo.masks === undefined || photo.masks === null) return 3;
   const count = Math.round(Number(photo.masks));
-  return Number.isFinite(count) && count > 0 ? Math.min(count, 8) : 3;
+  return Number.isFinite(count) && count > 0 ? Math.min(count, 8) : 0;
 }
 
 function fetchLayers(photo) {
+  if (maskCount(photo) === 0) return Promise.reject(new Error("no layers"));
   // Mask and plate files keep their names across builds, and the vhost serves
   // them with max-age=3600, so a rebuilt matte would sit behind the browser's
   // copy for an hour and the page would look like nothing changed. The build
@@ -953,6 +971,7 @@ async function openPhoto(id) {
     loadLayers(photo);
     preloadNeighbours();
   } catch (error) {
+    if (state.photo !== photo) return;   // a newer photo already took over the UI
     if (state.xr) stopXr();   // the headset must not keep the previous photo
     ui.canvas.hidden = true;
     ui.fallback.hidden = false;
@@ -969,8 +988,10 @@ function preloadNeighbours() {
   for (const offset of [1, -1]) {
     const neighbour = list[(index + offset + list.length) % list.length];
     if (neighbour && neighbour.ok) {
-      loadImage(photoUrl(neighbour.id, "scene.jpg")).catch(() => {});
-      loadImage(photoUrl(neighbour.id, "depth.jpg")).catch(() => {});
+      // Same URLs (with the ?v stamp) the viewer will request, or the preload
+      // fills the cache under keys nothing ever asks for.
+      loadImage(photoUrl(neighbour.id, "scene.jpg", neighbour.v)).catch(() => {});
+      loadImage(photoUrl(neighbour.id, "depth.jpg", neighbour.v)).catch(() => {});
     }
   }
 }
@@ -1028,7 +1049,12 @@ function route() {
     // Keep "Alle" while stepping through all photos; otherwise open the photo's album.
     showGallery(state.album === "all" && !ui.galleryView.hidden ? "all" : photo.album);
     openPhoto(raw);
+    return;
   }
+  // A stale link (photo deleted, made private): land on the overview instead
+  // of leaving the previous view on screen with a hash that matches nothing.
+  if (window.RP_ALBUM) showGallery(window.RP_ALBUM.slug);
+  else showAlbums();
 }
 
 function toggleSbs() {
@@ -1036,7 +1062,7 @@ function toggleSbs() {
   setPressed(ui.sbs, on);
   if (on && state.photo) {
     ui.sbsview.dataset.fallback = "0";
-    ui.sbsview.src = photoUrl(state.photo.id, "sbs-raw.jpg");
+    ui.sbsview.src = photoUrl(state.photo.id, "sbs-raw.jpg", state.photo.v);
     ui.sbsview.hidden = false;
   } else {
     ui.sbsview.hidden = true;
@@ -1056,7 +1082,7 @@ function loadDepthPair(photo) {
 // pair exists for every photo that is not a single-image import.
 function loadRawPair(photo) {
   return loadImage(photoUrl(photo.id, "sbs-raw.jpg", photo.v))
-    .catch(() => loadImage(photoUrl(photo.id, "sbs.jpg")))
+    .catch(() => loadImage(photoUrl(photo.id, "sbs.jpg", photo.v)))
     .then((pair) => [pair]);
 }
 
@@ -1149,7 +1175,7 @@ function wireUi() {
   ui.sbsview.addEventListener("error", () => {
     if (ui.sbsview.dataset.fallback === "1" || !state.photo) return;
     ui.sbsview.dataset.fallback = "1";
-    ui.sbsview.src = photoUrl(state.photo.id, "sbs.jpg");
+    ui.sbsview.src = photoUrl(state.photo.id, "sbs.jpg", state.photo.v);
   });
 
   let swipeStart = null;
