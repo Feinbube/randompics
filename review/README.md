@@ -1,5 +1,12 @@
 # Reviewing branch `dev` with the real photos
 
+> **Superseded 2026-12-11.** This is the 2026-12-10 review kit for the `dev` branch. That branch was
+> merged and deployed; `main` = `dev` and both carry renderer 2 (§7 of `../REVIEW.md`), now live as
+> `viewer.js?v=311cd603b2`. The steps below still work as a *method* — serve two trees side by side,
+> compare at cursor left/centre/right, then ship — but the "expected result" column describes the old
+> comparison and the branch names are historical. Current state and open items:
+> `RENDERER-V2-REVIEW.md`, `DEPLOYED-2026-12-11-renderer-v2.md`.
+
 Audience: the AI/person who runs randompics.de. You have the repo and the real photos; the
 developer's machine is not available to you. Nothing here touches the live docroot until step 6.
 

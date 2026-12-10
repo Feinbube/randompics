@@ -1,4 +1,10 @@
-# randompics.de 2.5D renderer — review notes (2026-12-10)
+# randompics.de 2.5D renderer — review notes
+
+**Status 2026-12-11:** the renderer described in §1 is now **renderer 2** (`§7`), shipped to
+https://www.randompics.de as `viewer.js?v=311cd603b2` — see `review/DEPLOYED-2026-12-11-renderer-v2.md`
+and the independent sweep in `review/RENDERER-V2-REVIEW.md`. §1 was rewritten to describe what runs
+today; §2–§6 are the investigation that led there and are kept as the record, with the v1 details they
+refer to.
 
 A single-photo investigation that turned into a set of renderer changes. The photo is
 `20250427-125441` (a stone mammoth at Germendorf). The complaint was "sky shows through the
@@ -22,31 +28,41 @@ source/Valencia/SV_<id>.jpg   SBS pair, 7680x2880 (3840x2880 per eye)
         └─ meta.json            masks N, anchor, disparity_px, mask_depths, matte/plate source
 ```
 
-### Viewer (`web/viewer.js`)
+### Viewer (`web/viewer.js`) — renderer 2, the one that ships
 
-Everything is one GL program drawn several times with the same vertex shader:
+Same displacement everywhere, still `amp = 0.03 * strength`, `strength` max 200 ⇒ `amp = 0.06`:
 
 ```
-shift (clip units) = (depth - anchor) * amp * (parallax - eye),  amp = 0.03 * strength
+shift (clip units) = (depth - anchor) * amp * (parallax - eye),  capped by disparity_px
 pos.x            = pos.x - shift          // sample = pixel at x + shift_px
 ```
 
-Draw order (`draw()`), per frame:
+What differs from the original rubber sheet (`render()`, still there as the fallback):
 
-1. **base** — `scene.jpg` warped per pixel by `depth.jpg`.
-2. **plate, once per matte** — `scene-bg.jpg` warped by `depth-bg.jpg`, alpha =
-   `matte * smoothstep(0.6, 1, matte)`, accumulated as `1 - Π(1-a)`. This fills the strip an
-   object uncovers when it moves.
-3. **objects, far to near** — `scene.jpg` again, alpha = `matte`. Every object pass samples the
-   same photo and depth, so the passes collapse to one coverage term
-   `1 - Π(1-matte_i)`.
-4. far end only: `scene-r.jpg` cross-faded in over `parallax ∈ [0.98, 1]`.
+1. **Depth is snapped to the photo's colour edges once per load** (`bakeDepth2`): a joint bilateral
+   filter, 9×9 taps over radius 18 px with colour tolerance 0.012, at scene resolution, into an R8
+   texture. The blurry `depth.jpg` then has its step on the real silhouette instead of a 9 px ramp.
+2. **Draw order** (`render2`), 3 draws instead of up to 17:
 
-Consequence that matters for review: **the object passes cannot move differently from the base**
-unless the shader is given a different depth for them (see `?fix=B` below). Layering only decides
-*where the plate replaces the base*.
+   1. **underlay** — `scene-bg.jpg` warped by `depth-bg.jpg` on a 240×180 grid (or the plain photo
+      when the photo has no layers); no depth test, no culling, no stretch limit. Whatever the
+      foreground gives up shows this.
+   2. **foreground** — `scene.jpg` warped by the snapped depth on the 960×720 grid, with
+      `DEPTH_TEST` (`z = 0.9 − 1.8·d`, nearer wins), `frontFace(CW)` + back-face culling, and a
+      fragment discard wherever the texture is magnified more than `stretch` (2.6) × nominal —
+      measured as the uv-Jacobian from `dFdx/dFdy`. Folded triangles vanish instead of painting
+      black; rubber-band slivers drop out and the underlay shows through.
+   3. **far end only** — `scene-r.jpg` over a cleared depth buffer, cross-faded in over
+      `parallax ∈ [0.98, 1]`.
 
-Strength is the UI slider, `max=200` ⇒ `amp = 0.06`; the default page state is the maximum.
+The object mattes are still baked into the plate (the `COMBINE_FRAG` coverage term), but they no
+longer drive one pass each: the foreground is a single pass. If the v2 programs fail to compile the
+viewer falls back to the v1 path automatically; `RPViewer.setRenderer(1)` forces it, and the depth-map
+view always uses v1.
+
+Consequence that mattered for the review: in v1 the object passes could not move differently from
+the base, so a depth ramp dragged background with the subject (halo) and a fold painted black. v2
+attacks both in the draw path, not in the assets — no photo had to be rebuilt for it.
 
 ---
 
@@ -168,15 +184,16 @@ switched off (`?fix=N`, base only) and confirm which pass draws the artifact.
 
 - `pipeline/render.py` — `object_masks`, `fill_enclosed_holes`, `repair_depth_bands`,
   `DEPTH_REPAIRS`, `load_mattes`, the mask write loop.
-- `web/viewer.js` — `draw()` (draw order), the vertex shader (shift), `setFix` QA switch.
+- `web/viewer.js` — `render2()` (the draw order that ships, §7) and `render()` (the v1 fallback),
+  `bakeDepth2()` (the depth snap), the vertex shaders (shift), `setRenderer` / `setTune` / `setFix`.
 - `web/app.js` — `photoUrl(id, file, v)` and every call site (cache-busting).
 - `tests/test_object_masks.py` — pins the hole fill (wide concavity filled, see-through gap open,
   open bay untouched).
 
-Open question worth a second opinion: the base warp and the object passes share the same depth, so
-per-object mattes cannot give an object its own motion. If a subject needs to move rigidly, the
-object pass needs its own depth (the `?fix=B` path uses `mask_depths` as a uniform — it exists, it
-was measured as a no-op for this defect, but it is the hook for a proper rigid-object renderer).
+The per-object-depth question this section used to leave open is now answered by §7: v2 does not give
+objects their own motion either — it makes folded and over-stretched geometry *disappear* and lets the
+plate show, which is what removed the tusk cuts. A rigid-object renderer would still need its own
+depth per object (`?fix=B` is the hook).
 
 ## 7. Renderer 2 (2026-12-10) — default
 
@@ -199,3 +216,23 @@ Results at strength 2: tusk cuts (134006) gone at p = ±0.9/−1; trunk wobble/s
 (152626) reduced; no regressions seen on the other photos. Still imperfect: the wire-fence photos (150053/150057) wave
 in both renderers (depth cannot represent the mesh); the dark patch on 133127 is untouched (matte/depth, not renderer).
 Tunables: `RPViewer.setTune({ stretch, rad, sc })`; the lab accepts them as URL parameters.
+
+### Shipped 2026-12-11, and what the independent sweep changed
+
+Merged as `main` and deployed by GAIA (`viewer.js?v=311cd603b2`); the full numbers are in
+`review/RENDERER-V2-REVIEW.md`. Three corrections to the paragraph above:
+
+* **The wire-fence photos no longer exist** — `150053` and `150057` were deleted from the library at
+  the operator's request; they survive only in `examples/` as reproducers. That known problem is moot
+  on the site.
+* **"Grey ghost on 152626 reduced" is not true on the live assets** — the frame-edge cut is unchanged
+  by v2: the discard reveals the underlay, but at the frame edge that content is the same inpainted
+  column. Not fixed, still open.
+* **The halo fix is real but thin** — a 1–3 px sliver, below what band metrics resolve (41 px band
+  motion 54.95 v2 vs 54.98 v1; 4–10 px ring edge density 0.84 vs 0.82). The visible gain is the
+  ghost edge on the v1 hard-left frame that v2 does not draw.
+
+Deploy facts: `stretch` 2.6 discards 1.37 % of the frame on 134006 at the hard-left extreme
+(4 → 0.46 %, 2 → 2.14 %, 1.5 → 3.27 %), so 2.6 is the right default. The bake is 1888×1408 × 81 ≈
+215 M texture fetches once per photo load while the mesh is only 960×720 — baking at grid resolution
+would cut that 3.8× with nothing the mesh can show; unmeasured on a phone so far.
