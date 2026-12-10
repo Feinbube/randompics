@@ -14,6 +14,7 @@ Nothing is sent anywhere: no vision, no network calls.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import re
 import shutil
@@ -71,6 +72,12 @@ def existing_ids() -> set[str]:
         for row in library.load_manifest(tree):
             ids.add(row["id"])
     return ids
+
+
+def _python() -> Path:
+    """The project venv, not another project's: same rule as admin/app.py."""
+    candidate = Path(os.environ.get("RP_PYTHON", "/srv/randompics/.venv/bin/python"))
+    return candidate if candidate.is_file() else Path(sys.executable)
 
 
 def main() -> int:
@@ -132,7 +139,7 @@ def main() -> int:
 
     if args.render:
         slugs = ",".join(entry["slug"] for entry in albums_created)
-        cmd = ["/home/hermes/projects/sbs3d/.venv/bin/python",
+        cmd = [str(_python()),
                str(Path(__file__).resolve().parent / "build.py"),
                "--source", str(_paths.SOURCE), "--build", str(_paths.BUILD_PRIVATE),
                "--only-albums", slugs, "--workers", str(args.workers)]
@@ -142,7 +149,7 @@ def main() -> int:
             print("render failed", file=sys.stderr)
             return result.returncode
         print("scoring collection ...", flush=True)
-        subprocess.run(["/home/hermes/projects/sbs3d/.venv/bin/python",
+        subprocess.run([str(_python()),
                         str(Path(__file__).resolve().parent / "score.py")], cwd=str(REPO))
     return 0
 

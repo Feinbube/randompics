@@ -30,6 +30,35 @@ REPO = Path(os.environ.get("RP_REPO", Path(__file__).resolve().parent.parent))
 import paths as _paths
 SOURCE = _paths.SOURCE
 
+# The learned depth maps (desktop DAV2 batch). A new photo that has none is still
+# rendered — SGBM — but it is flagged in the admin's depth worklist, because SGBM
+# cannot see a textureless floor and the result reads as "the top slides, the
+# bottom is nailed down" (20261208-114227).
+DAV2_DIR = Path(os.environ.get("RP_DAV2_DIR", Path.home() / "artifacts" / "dav2-valencia"))
+DEPTH_ISSUES = _paths.STATE / "depth-issues.json"
+
+
+def dav2_map(pid: str) -> Path | None:
+    """The learned depth map for this photo id, if the desktop batch produced one."""
+    candidate = DAV2_DIR / f"dav2_{pid.replace('-', '_')}.png"
+    return candidate if candidate.is_file() else None
+
+
+def mark_depth_fallback(pid: str) -> None:
+    """Record in the admin's depth worklist that this photo has no learned depth."""
+    try:
+        data = json.loads(DEPTH_ISSUES.read_text())
+        if not isinstance(data, dict):
+            data = {"issues": {}}
+    except (OSError, ValueError):
+        data = {"issues": {}}
+    issues = data.setdefault("issues", {})
+    issues[str(pid)] = {"note": "ohne DAV2-Depth gerendert (SGBM) — Tiefe neu erzeugen"}
+    DEPTH_ISSUES.parent.mkdir(parents=True, exist_ok=True)
+    tmp = DEPTH_ISSUES.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=1) + "\n")
+    tmp.replace(DEPTH_ISSUES)
+
 
 def next_id(base: datetime, taken: set[str]) -> str:
     stamp = base.timestamp()
@@ -72,9 +101,10 @@ def main() -> int:
         original_existed = original.exists()
         shutil.copy2(src, original)
         out = tree / "photos" / pid
+        depth_map = dav2_map(pid)
         try:
-            meta = render_photo(original, out)
-            state = "2.5D"
+            meta = render_photo(original, out, depth_source=depth_map)
+            state = "2.5D" if depth_map else "2.5D, SGBM (kein DAV2-Depth)"
         except NotStereo as exc:  # only SBS pairs belong in the collection
             shutil.rmtree(out, ignore_errors=True)
             if not original_existed:
@@ -86,6 +116,8 @@ def main() -> int:
             meta = render_fallback(original, out)
             state = f"plain ({exc})"
         created.append(pid)
+        if depth_map is None:
+            mark_depth_fallback(pid)
         print(f"{pid} -> {args.album} [{args.visibility}] {state}")
 
         with album_rules.OVERRIDES_FILE.open("a") as handle:

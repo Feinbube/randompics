@@ -172,13 +172,24 @@ def _init_worker() -> None:
     cv2.setNumThreads(1)
 
 
+def _default_depth_dir() -> str | None:
+    """The DAV2 cache, so a build never falls back to SGBM by omission.
+
+    SGBM still exists for photos the cache has no map for, but choosing it has to
+    be the absence of a file, not the absence of a flag.
+    """
+    candidate = Path(os.environ.get("RP_DAV2_DIR",
+                                    Path.home() / "artifacts" / "dav2-valencia"))
+    return str(candidate) if candidate.is_dir() else None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="source/Valencia")
     ap.add_argument("--build", default="build")
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--force", action="store_true", help="re-render photos that already have assets")
-    ap.add_argument("--depth-dir", default=None,
+    ap.add_argument("--depth-dir", default=_default_depth_dir(),
                     help="folder of dav2_<id>.png depth maps; without it SGBM is computed")
     ap.add_argument("--plates-dir", default=None,
                     help="folder of <id>/scene-bg.jpg + depth-bg.jpg LaMa plates (Telea otherwise)")
