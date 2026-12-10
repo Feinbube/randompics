@@ -53,9 +53,13 @@ def rsync(src: Path, dst: Path, delete: bool = True, exclude: tuple[str, ...] = 
 ASSET_REF = re.compile(r'((?:src|href)=")((?:[\w.-]+)\.(?:js|css))(?:\?v=[^"]*)?(")')
 
 
+def depth_fallback_ids(rows: list[dict]) -> list[str]:
+    """Published photos whose depth came from the SGBM fallback, not a DAV2 map."""
+    return sorted(row["id"] for row in rows if not row.get("depth_source"))
+
+
 def stamp_assets(docroot: Path) -> None:
     """Rewrite the ?v= stamps in the deployed index.html from the files' content.
-
     The stamps in web/index.html are bumped by hand, and a forgotten bump leaves
     browsers on a cached (max-age=3600) viewer.js/app.js that no longer matches
     the rest of the deploy. A content hash cannot be forgotten.
@@ -101,6 +105,15 @@ def main() -> int:
         return 1
 
     selected = publish.filter_rows(local)
+    fallback = depth_fallback_ids(selected)
+    if fallback:
+        # A photo rendered without a DAV2 map gets the SGBM depth, which cannot
+        # match a textureless floor: the near foreground then behaves as far and
+        # the frame reads as "the top slides, the bottom is nailed down"
+        # (20261208-114227). Loud, because the photo still looks plausible.
+        print(f"WARN: {len(fallback)} photo(s) published with the SGBM depth fallback "
+              f"(no dav2_<id>.png): {', '.join(fallback[:8])}"
+              f"{' …' if len(fallback) > 8 else ''}", file=sys.stderr)
 
     # albums.json and covers.json must never be copied from web/ as-is: web/ holds
     # the unfiltered labels, so a plain sync would publish the private ones for the
