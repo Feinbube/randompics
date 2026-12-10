@@ -35,4 +35,8 @@ pipeline run needed, nothing else changed in this deployment.
 
 The mammoth's `mask5.png` and `depth.jpg` remain patched outside Git (sha256 in the previous record);
 `tests/test_asset_stamp.py::test_stamp_moves_when_a_matte_or_the_right_eye_changes` still fails for
-its mtime construction, not the product; `web/test3d/` and `web/designs/` are still published.
+its mtime construction, not the product.
+
+`web/test3d/` was **removed** on 2026-12-11 (`6f26aa0`, deployed): the three Xreal test pages and
+their 15 MB of test JPEGs are gone from the repo, the build tree and the docroot (`/test3d/` → 404).
+`web/designs/` is still published.
