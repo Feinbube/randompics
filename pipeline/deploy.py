@@ -11,6 +11,7 @@ Checks run against the live vhost through 127.0.0.1 (TLS + Host preserved).
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -51,6 +52,27 @@ def rsync(src: Path, dst: Path, delete: bool = True, exclude: tuple[str, ...] = 
 
 
 ASSET_REF = re.compile(r'((?:src|href)=")((?:[\w.-]+)\.(?:js|css))(?:\?v=[^"]*)?(")')
+
+
+def write_deployed(docroot: Path, rows: list[dict]) -> None:
+    """Record what is live: commit, time, photo and album counts.
+
+    Written here, not only in deploy.sh: the admin's own deploys (visibility
+    toggles, moves, cover changes) run deploy.py directly, and the web/ rsync
+    with --delete used to remove this file.
+    """
+    try:
+        commit = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                                capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    record = {
+        "commit": commit,
+        "deployed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "photos": len(rows),
+        "albums": len({row.get("album") for row in rows}),
+    }
+    write_atomic(docroot / "deployed.json", json.dumps(record, indent=2) + "\n")
 
 
 def depth_fallback_ids(rows: list[dict]) -> list[str]:
@@ -119,7 +141,7 @@ def main() -> int:
     # the unfiltered labels, so a plain sync would publish the private ones for the
     # moment between the copy and the filtered rewrite below.
     rsync(REPO / "web", DOCROOT,
-          exclude=("photos", "covers", "albums.json", "covers.json"))
+          exclude=("photos", "covers", "albums.json", "covers.json", "deployed.json"))
     stamp_assets(DOCROOT)
     # Never publish labels of private albums: /albums.json is fetched by the gallery.
     labels = json.loads((REPO / "web" / "albums.json").read_text())
@@ -197,6 +219,7 @@ def main() -> int:
     if failures:
         print("FAIL: " + "; ".join(failures), file=sys.stderr)
         return 1
+    write_deployed(DOCROOT, selected)
     print(f"OK: {len(selected)}/{len(local)} photos in {len({p['album'] for p in selected})} albums live")
     return 0
 

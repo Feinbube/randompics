@@ -25,23 +25,8 @@ echo "== gate: unit tests"
 echo "== deploy"
 "$PY" pipeline/deploy.py
 
-echo "== record the deployed commit"
-"$PY" - "$DOCROOT" "$(git rev-parse HEAD)" <<'PY'
-import datetime, json, sys
-from pathlib import Path
-docroot, commit = Path(sys.argv[1]), sys.argv[2]
-photos = json.loads((docroot / "photos" / "manifest.json").read_text())
-record = {
-    "commit": commit,
-    "deployed_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "photos": len(photos),
-    "albums": len(json.loads((docroot / "albums.json").read_text())),
-}
-(docroot / "deployed.json").write_text(json.dumps(record, indent=2) + "\n")
-print(json.dumps(record))
-PY
-
-( cd "$DOCROOT" && chmod a+r deployed.json )
+# deploy.py writes deployed.json itself — the admin deploys (visibility, moves, covers)
+# run deploy.py directly and must keep the record current too.
 
 # Existing shares are snapshots: they keep their token, expiry and photo set, but the
 # renderer, styles and script stamps inside them must follow the deploy. Without this
