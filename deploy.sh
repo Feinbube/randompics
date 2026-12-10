@@ -42,3 +42,9 @@ print(json.dumps(record))
 PY
 
 ( cd "$DOCROOT" && chmod a+r deployed.json )
+
+# Existing shares are snapshots: they keep their token, expiry and photo set, but the
+# renderer, styles and script stamps inside them must follow the deploy. Without this
+# they quietly keep running whatever viewer.js was current when they were created.
+echo "== refresh the active shares"
+"$PY" pipeline/share.py refresh || echo "WARN: share refresh failed — live site is unaffected"

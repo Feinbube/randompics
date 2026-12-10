@@ -28,15 +28,17 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 REPO = Path(__file__).resolve().parent.parent
+import paths as _paths
+import deploy as _deploy
+
 WEB = REPO / "web"
-ROOT = Path(os.environ.get("RP_SHARES_ROOT", "/srv/randompics"))
+ROOT = _paths.ROOT
 SHARES = ROOT / "shares"
 REGISTRY = ROOT / "shares.json"
 TZ = ZoneInfo("Europe/Berlin")
 DEFAULT_DAYS = 30
 PHOTO_FILES = ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth-bg.jpg",
                "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json")
-import paths as _paths
 BUILDS = _paths.BUILDS
 
 
@@ -145,34 +147,43 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
     SHARES.mkdir(parents=True, exist_ok=True)
     dst = SHARES / token
     (dst / "photos").mkdir(parents=True, exist_ok=False)
-
-    (dst / "index.html").write_text(make_index(label, gallery_slug, sub, url, label_en, sub_en))
-    for asset in ("viewer.js", "xr.js", "app.js", "style.css", "albums.json"):
-        shutil.copy2(WEB / asset, dst / asset)
-    # Album labels of private albums must not leak: keep public ones + this share's.
+    # A failure halfway used to leave an orphan directory (and a half-copied album)
+    # behind: nobody could revoke it because the registry never got the entry, and a
+    # retry produced a second copy. Build it, then register it — or remove it.
     try:
-        public = {row.get("album") for row in json.loads((BUILD / "manifest.json").read_text())}
+        (dst / "index.html").write_text(make_index(label, gallery_slug, sub, url, label_en, sub_en))
+        for asset in ("viewer.js", "xr.js", "app.js", "style.css", "albums.json"):
+            shutil.copy2(WEB / asset, dst / asset)
+        # Album labels of private albums must not leak. If the filtering fails, fail
+        # closed: the share keeps only the album(s) it was made for.
         labels = json.loads((WEB / "albums.json").read_text())
-        keep = {slug: meta for slug, meta in labels.items() if slug in public or slug in albums}
+        try:
+            public = {row.get("album") for row in
+                      json.loads((_paths.BUILD / "manifest.json").read_text())}
+            keep = {slug: meta for slug, meta in labels.items()
+                    if slug in public or slug in albums}
+        except (OSError, ValueError):
+            keep = {slug: labels[slug] for slug in albums if slug in labels}
         (dst / "albums.json").write_text(json.dumps(keep, indent=2, ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    for slug in albums:
-        for build in builds:
-            cover = build / "covers" / f"{slug}.jpg"
-            if cover.exists():
-                link_or_copy(cover, dst / "covers" / cover.name)
-                break
+        for slug in albums:
+            for build in builds:
+                cover = build / "covers" / f"{slug}.jpg"
+                if cover.exists():
+                    link_or_copy(cover, dst / "covers" / cover.name)
+                    break
 
-    for photo, build in entries:
-        src_dir = build / "photos" / photo["id"]
-        for name in photo_files(src_dir):
-            if (src_dir / name).exists():
-                link_or_copy(src_dir / name, dst / "photos" / photo["id"] / name)
-    (dst / "photos" / "manifest.json").write_text(json.dumps(photos, indent=1) + "\n")
+        for photo, build in entries:
+            src_dir = build / "photos" / photo["id"]
+            for name in photo_files(src_dir):
+                if (src_dir / name).exists():
+                    link_or_copy(src_dir / name, dst / "photos" / photo["id"] / name)
+        (dst / "photos" / "manifest.json").write_text(json.dumps(photos, indent=1) + "\n")
 
-    for path in [dst, *dst.rglob("*")]:
-        os.chmod(path, 0o755 if path.is_dir() else 0o644)
+        for path in [dst, *dst.rglob("*")]:
+            os.chmod(path, 0o755 if path.is_dir() else 0o644)
+    except BaseException:
+        shutil.rmtree(dst, ignore_errors=True)
+        raise
 
     entry = {
         "token": token,
@@ -254,6 +265,12 @@ def refresh_share(entry: dict) -> bool:
         source = WEB / asset
         if source.exists():
             shutil.copy2(source, dst / asset)
+    # The fresh index.html carries whatever stamps the repo has; re-stamp from the
+    # files actually copied, or a returning visitor keeps the cached old viewer.
+    try:
+        _deploy.stamp_assets(dst)
+    except Exception:  # a broken index must not abort a refresh
+        pass
     manifest_file = dst / "photos" / "manifest.json"
     try:
         photos = json.loads(manifest_file.read_text())
