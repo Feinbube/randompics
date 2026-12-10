@@ -40,7 +40,12 @@ from group_labels import similar_labels as _similar_labels  # noqa: E402
 
 PREFIX = "/admin"
 STATE = Path(os.environ.get("RP_SHARES_ROOT", "/srv/randompics"))
-SBS_PYTHON = Path("/home/hermes/projects/sbs3d/.venv/bin/python")
+# The interpreter that runs render/score/covers/deploy: the project's own venv, not
+# another project's. RP_PYTHON overrides; a missing path would make every upload fail
+# with FileNotFoundError, so fall back to the interpreter running this app.
+SBS_PYTHON = Path(os.environ.get("RP_PYTHON", "/srv/randompics/.venv/bin/python"))
+if not SBS_PYTHON.is_file():
+    SBS_PYTHON = Path(sys.executable)
 UPLOAD_DIR = STATE / "uploads"
 CONFIG_FILE = STATE / "admin.json"
 AUDIT_FILE = STATE / "admin-audit.log"
