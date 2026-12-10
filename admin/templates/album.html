@@ -55,9 +55,9 @@
         <div class="end">
           <label class="sr-only" for="photo-sort">Sortieren</label>
           <select id="photo-sort">
-            <option value="date-asc" selected>Aufnahme: alt → neu</option>
+            <option value="date-asc">Aufnahme: alt → neu</option>
             <option value="date-desc">Aufnahme: neu → alt</option>
-            <option value="quality-desc">Score: gut zu schwach</option>
+            <option value="quality-desc" selected>Score: gut zu schwach</option>
             <option value="quality-asc">Score: schwach zuerst</option>
             <option value="similarity-desc">Ähnlichkeit: hoch zuerst</option>
           </select>
@@ -479,6 +479,11 @@
     try { localStorage.removeItem(selectionKey); } catch (error) { /* storage disabled */ }
   });
   document.addEventListener("keydown", function (event) {
+    // The lightbox closes on Escape and calls preventDefault; without this guard the
+    // same key press also ran the "clear selection" branch below, because by then the
+    // lightbox is already hidden. That wiped the checkbox selection (and its stored
+    // copy) every time a photo was reviewed and closed.
+    if (event.defaultPrevented) return;
     const lightbox = document.getElementById("lightbox");
     if (event.key === "Escape" && (!lightbox || lightbox.hidden) && selected().length &&
         !document.querySelector("dialog[open]")) {
