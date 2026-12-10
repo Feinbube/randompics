@@ -6,9 +6,10 @@ WebGL mesh, while gallery thumbnails and album covers use the same depth mesh in
 hover preview driven by pointer movement. Static covers use the left eye.
 
 This repository is a **code snapshot**. It contains no private photo collections, no
-original Valencia source frames, no admin credentials and no share tokens. The two
-folders under [`examples/`](examples/) are public photos, included so the rendering and
-score pipeline can be inspected without the private archive.
+original Valencia source frames, no admin credentials and no share tokens. The twelve
+photo folders and the figures under [`examples/`](examples/) are public photos, included so
+the rendering pipeline can be inspected and its known defects reproduced without the private
+archive — see [`examples/feedback.md`](examples/feedback.md) for what each one demonstrates.
 
 ## Layout
 
@@ -18,17 +19,39 @@ score pipeline can be inspected without the private archive.
 - `web/` — static gallery, shared 2.5D mesh viewer (`viewer.js`) and the small hover previews.
 - `tests/` — unit tests for stereo policy, visibility, cover/move routes and grouping.
 - `web/covers.json` — public album-to-cover-photo mapping, generated on build/deploy.
-- `examples/` — two public Valencia photos with `scene.jpg`, `sbs.jpg`, `depth.jpg`,
-  `thumb.jpg`, `thumb_sbs.jpg` and `meta.json`.
+- `examples/` — twelve public Valencia photos with their scenes, depths, mattes, plates and
+  `meta.json`, plus the figures used in the review notes.
 
 ## How a photo is rendered
 
 1. `pipeline/build.py` scans an SBS source frame (positive camera signature, not aspect
    ratio alone), splits the eyes, rectifies the pair and renders a left-eye scene.
-2. `pipeline/render.py` writes `scene.jpg`, the full `sbs.jpg`, a small `thumb_sbs.jpg`
-   for the gallery wiggle, a grayscale `depth.jpg` and `thumb.jpg`.
-3. Depth comes from Depth Anything V2 on a desktop GPU, or SGBM locally as a fallback.
-4. `pipeline/deploy.py` publishes only the allowed rows and deletes stale public photos.
+2. `pipeline/render.py` writes `scene.jpg` (1888×1408), `scene-r.jpg` (the right eye), the
+   full `sbs.jpg`, a small `thumb_sbs.jpg`, and `depth.jpg` — Depth Anything V2, or SGBM
+   locally as a fallback, then dilated 9 px and blurred so it leans towards the foreground.
+3. Per object: a binary matte from the depth map, a learned alpha (ViTMatte) written as
+   `maskN.png`, and a LaMa plate (`scene-bg.jpg` / `depth-bg.jpg`) with the objects removed
+   and inpainted, so there is something to show behind them when they move.
+4. `pipeline/qa.py` gates the result (interior holes, clustered folds, matte-edge strength);
+   `repair_depth.py` and `repair_mattes.py` are the targeted repairs it drives.
+5. `pipeline/deploy.py` publishes only the allowed rows, stamps every asset URL with a
+   content hash and deletes stale public photos.
+
+### How the viewer draws it
+
+`web/viewer.js` is a single-pass 2.5D mesh: every vertex is displaced horizontally by its
+depth, so the photo behaves like a rubber sheet. Two draw paths exist:
+
+- **renderer 2 (default)** — the plate as an underlay, then the photo warped by a depth map
+  snapped to the photo's colour edges at load, with a depth test and back-face culling (folded
+  triangles vanish instead of painting black) and a discard for texture stretched more than
+  2.6× (the plate shows through instead), then the real right eye cross-faded in at the far
+  end. Three draws per frame.
+- **renderer 1 (fallback)** — the original layered path, used automatically if the v2 programs
+  fail to compile and for the depth-map view.
+
+`REVIEW.md` documents both in detail, the defect classes that keep coming back, and every
+approach that was measured and rejected.
 
 ## Quality score
 
