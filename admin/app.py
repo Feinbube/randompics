@@ -619,7 +619,10 @@ def depth_data() -> tuple[list[dict], list[dict], list[dict], int]:
                 pid = row["id"]
                 seen.add(pid)
                 has_depth = (MEDIA_ROOTS[tree] / pid / "depth.jpg").is_file()
-                depth_source = (row.get("score") or {}).get("depth_source", "")
+                # The manifest row carries the depth source straight from meta.json;
+                # scores.json only has it as of the last rescore, so trusting the score
+                # alone kept flagging photos as SGBM after their depth had been fixed.
+                depth_source = row.get("depth_source") or (row.get("score") or {}).get("depth_source", "")
                 issue = issues.get(pid)
                 item = {
                     "id": pid,
