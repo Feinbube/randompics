@@ -40,17 +40,21 @@ class CreateShareTest(unittest.TestCase):
             (web / "index.html").write_text('<html><script src="app.js?v=1"></script></html>')
             for asset in ("viewer.js", "xr.js", "app.js", "style.css"):
                 (web / asset).write_text("//")
-            (web / "albums.json").write_text(json.dumps({"alpha": {"label": "Alpha"}}))
+            labels = root / "albums.json"
+            labels.write_text(json.dumps({"alpha": {"label": "Alpha"}}))
             shares = root / "shares"
             registry = root / "shares.json"
 
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", registry), \
-                 mock.patch.object(share, "LABELS", web / "albums.json"), \
+                 mock.patch.object(share, "LABELS", labels), \
                  mock.patch.object(share._paths, "BUILD", build):
                 entry = share.create_share([build], ["alpha"], "Alpha", days=7)
 
+            # Production layout: web/ carries no albums.json (labels live in RP_ROOT);
+            # copying it was what made every share create fail with FileNotFoundError.
+            self.assertFalse((web / "albums.json").exists())
             token_dir = shares / entry["token"]
             self.assertTrue((token_dir / "index.html").is_file())
             self.assertIn("window.RP_ALBUM", (token_dir / "index.html").read_text())
@@ -83,14 +87,15 @@ class CreateShareTest(unittest.TestCase):
             (web / "index.html").write_text('<html><script src="app.js?v=1"></script></html>')
             for asset in ("viewer.js", "xr.js", "app.js", "style.css"):
                 (web / asset).write_text("//")
-            (web / "albums.json").write_text(json.dumps({"alpha": {"label": "Alpha"}}))
+            labels = root / "albums.json"
+            labels.write_text(json.dumps({"alpha": {"label": "Alpha"}}))
             shares = root / "shares"
             (web / "style.css").unlink()  # copy2 raises FileNotFoundError mid-way
 
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", root / "shares.json"), \
-                 mock.patch.object(share, "LABELS", web / "albums.json"), \
+                 mock.patch.object(share, "LABELS", labels), \
                  mock.patch.object(share._paths, "BUILD", build):
                 with self.assertRaises(FileNotFoundError):
                     share.create_share([build], ["alpha"], "Alpha", days=7)
@@ -108,7 +113,8 @@ class CreateShareTest(unittest.TestCase):
             (web / "index.html").write_text('<html><script src="app.js?v=1"></script></html>')
             for asset in ("viewer.js", "xr.js", "app.js", "style.css"):
                 (web / asset).write_text("//")
-            (web / "albums.json").write_text(json.dumps(
+            labels = root / "albums.json"
+            labels.write_text(json.dumps(
                 {"alpha": {"label": "Alpha"}, "secret-album": {"label": "Secret"}}))
             shares = root / "shares"
             missing_build = root / "no-such-build"
@@ -116,7 +122,7 @@ class CreateShareTest(unittest.TestCase):
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", root / "shares.json"), \
-                 mock.patch.object(share, "LABELS", web / "albums.json"), \
+                 mock.patch.object(share, "LABELS", labels), \
                  mock.patch.object(share._paths, "BUILD", missing_build):
                 entry = share.create_share([build], ["alpha"], "Alpha", days=7)
 
@@ -134,13 +140,14 @@ class RefreshShareTest(unittest.TestCase):
             (web / "index.html").write_text('<html><script src="app.js?v=old"></script></html>')
             for asset in ("viewer.js", "xr.js", "app.js", "style.css"):
                 (web / asset).write_text("old")
-            (web / "albums.json").write_text(json.dumps({"alpha": {"label": "Alpha"}}))
+            labels = root / "albums.json"
+            labels.write_text(json.dumps({"alpha": {"label": "Alpha"}}))
             shares = root / "shares"
 
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", root / "shares.json"), \
-                 mock.patch.object(share, "LABELS", web / "albums.json"), \
+                 mock.patch.object(share, "LABELS", labels), \
                  mock.patch.object(share._paths, "BUILD", build):
                 entry = share.create_share([build], ["alpha"], "Alpha", days=7)
                 token_dir = shares / entry["token"]

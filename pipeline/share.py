@@ -153,7 +153,10 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
     # retry produced a second copy. Build it, then register it — or remove it.
     try:
         (dst / "index.html").write_text(make_index(label, gallery_slug, sub, url, label_en, sub_en))
-        for asset in ("viewer.js", "xr.js", "app.js", "style.css", "albums.json"):
+        # No albums.json here: it is written from LABELS below, and web/ has carried no
+        # copy of it since aedbe7f (labels are production state) — copying it made every
+        # create fail with FileNotFoundError before the registry entry was written.
+        for asset in ("viewer.js", "xr.js", "app.js", "style.css"):
             shutil.copy2(WEB / asset, dst / asset)
         # Album labels of private albums must not leak. If the filtering fails, fail
         # closed: the share keeps only the album(s) it was made for.
