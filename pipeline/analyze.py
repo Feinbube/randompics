@@ -28,6 +28,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render  # noqa: E402  (disparity_range + SGBM settings)
 
+import paths as _paths
+
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = Path("/srv/randompics/analysis.json")
 MODEL = Path.home() / "artifacts/randompics/models/face_detection_yunet_2023mar.onnx"
@@ -151,7 +153,7 @@ def init_worker() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=REPO / "source" / "Valencia")
+    parser.add_argument("--source", type=Path, default=_paths.SOURCE)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--limit", type=int, default=0)

@@ -30,7 +30,8 @@ from albums import OVERRIDES_FILE, album_for, photo_id, read_overrides  # noqa: 
 from capture import capture_time  # noqa: E402
 
 REPO = Path(os.environ.get("RP_REPO", Path(__file__).resolve().parent.parent))
-SOURCE = REPO / "source" / "Valencia"
+import paths as _paths
+SOURCE = _paths.SOURCE
 STATE = Path(os.environ.get("RP_SHARES_ROOT", "/srv/randompics"))
 BACKUP_ROOT = Path(os.environ.get("RP_RETIME_BACKUP", Path.home() / "artifacts"))
 

@@ -23,7 +23,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish  # noqa: E402
 
-REPO = Path(__file__).resolve().parent.parent
+import paths as _paths
+
+REPO = _paths.REPO
+BUILD = _paths.BUILD
 DOCROOT = Path("/var/www/randompics.de")
 HOST = "randompics.de"
 
@@ -88,12 +91,12 @@ def curl(path: str, head: bool = False) -> tuple[int, bytes]:
 
 
 def main() -> int:
-    local = json.loads((REPO / "build" / "manifest.json").read_text())
+    local = json.loads((BUILD / "manifest.json").read_text())
     allow_empty = os.environ.get("RP_ALLOW_EMPTY") == "1"
     if not local and not allow_empty:
         print("build/manifest.json is empty — run build.py first", file=sys.stderr)
         return 1
-    if not (REPO / "build" / "photos").is_dir():
+    if not (BUILD / "photos").is_dir():
         print("build/photos missing — run build.py first", file=sys.stderr)
         return 1
 
@@ -117,7 +120,7 @@ def main() -> int:
         files_from = handle.name
     try:
         subprocess.run(["rsync", "-a", "--delete", f"--files-from={files_from}",
-                        f"{REPO / 'build' / 'photos'}/", f"{DOCROOT / 'photos'}/"],
+                        f"{BUILD / 'photos'}/", f"{DOCROOT / 'photos'}/"],
                        check=True)
     finally:
         Path(files_from).unlink(missing_ok=True)
@@ -137,8 +140,8 @@ def main() -> int:
             rsync(Path(empty), DOCROOT / "covers")
         write_atomic(DOCROOT / "covers.json", "{}\n")
     else:
-        rsync(REPO / "build" / "covers", DOCROOT / "covers")
-        cover_map = REPO / "build" / "covers.json"
+        rsync(BUILD / "covers", DOCROOT / "covers")
+        cover_map = BUILD / "covers.json"
         if cover_map.exists():
             write_atomic(DOCROOT / "covers.json", cover_map.read_text())
         else:
@@ -163,7 +166,7 @@ def main() -> int:
 
     if os.environ.get("RP_SKIP_COVERS") != "1" and selected:
         try:
-            cover_map = json.loads((REPO / "build" / "covers.json").read_text())
+            cover_map = json.loads((BUILD / "covers.json").read_text())
         except (OSError, ValueError):
             cover_map = {}
         for slug in sorted({row["album"] for row in selected}):

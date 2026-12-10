@@ -27,7 +27,8 @@ from capture import capture_time  # noqa: E402
 from render import NotStereo, render_fallback, render_photo  # noqa: E402
 
 REPO = Path(os.environ.get("RP_REPO", Path(__file__).resolve().parent.parent))
-SOURCE = REPO / "source" / "Valencia"
+import paths as _paths
+SOURCE = _paths.SOURCE
 
 
 def next_id(base: datetime, taken: set[str]) -> str:

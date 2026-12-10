@@ -22,6 +22,32 @@ archive — see [`examples/feedback.md`](examples/feedback.md) for what each one
 - `examples/` — twelve public Valencia photos with their scenes, depths, mattes, plates and
   `meta.json`, plus the figures used in the review notes.
 
+## Where the data lives
+
+The clone holds **code only**. Everything generated or operator-entered lives under `RP_ROOT`
+(default `/srv/randompics`), resolved in one place by [`pipeline/paths.py`](pipeline/paths.py):
+
+- `RP_ROOT/build`, `RP_ROOT/build-private` — the rendered galleries (about 3.4 GB)
+- `RP_ROOT/source/Valencia` — the SBS originals
+- `RP_ROOT/{album_overrides,exclude,non_sbs,private_albums}.txt` — the production lists; the
+  `*.example` files in `pipeline/` document their format
+- `RP_ROOT/admin.json`, `shares/`, `covers.json` … — admin state written by the app
+
+That split is deliberate: the four lists used to be *tracked* files that were edited on the server,
+so the production clone could never be pulled or reset without clobbering real data. With the split,
+`git status` is clean, a re-clone is safe, and `git clean -xdf` cannot touch the photos.
+
+## Deploying
+
+```bash
+./deploy.sh                # pull main, run the unit tests, deploy, record the commit
+./deploy.sh --no-pull      # deploy exactly what is checked out (rollback: git checkout <sha>)
+```
+
+The script refuses a dirty tree or a non-`main` branch, fails on a red test run, and writes
+`/var/www/randompics.de/deployed.json` with the commit, timestamp, photo and album counts — so
+"what is live?" is one `curl`, not a memory question.
+
 ## How a photo is rendered
 
 1. `pipeline/build.py` scans an SBS source frame (positive camera signature, not aspect

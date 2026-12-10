@@ -1,0 +1,6 @@
+# Photos excluded from the build (one id per line, # starts a comment).
+# This is production state: it lives in RP_ROOT (default /srv/randompics), not in
+# the clone. The file is created empty by hand; the build reads a missing file as
+# "nothing excluded".
+# Example:
+# 20261101-181942   # shake

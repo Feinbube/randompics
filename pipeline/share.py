@@ -36,7 +36,8 @@ TZ = ZoneInfo("Europe/Berlin")
 DEFAULT_DAYS = 30
 PHOTO_FILES = ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth-bg.jpg",
                "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json")
-BUILDS = (REPO / "build", REPO / "build-private")
+import paths as _paths
+BUILDS = _paths.BUILDS
 
 
 def photo_files(src_dir: Path) -> list[str]:
@@ -150,7 +151,7 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
         shutil.copy2(WEB / asset, dst / asset)
     # Album labels of private albums must not leak: keep public ones + this share's.
     try:
-        public = {row.get("album") for row in json.loads((REPO / "build" / "manifest.json").read_text())}
+        public = {row.get("album") for row in json.loads((BUILD / "manifest.json").read_text())}
         labels = json.loads((WEB / "albums.json").read_text())
         keep = {slug: meta for slug, meta in labels.items() if slug in public or slug in albums}
         (dst / "albums.json").write_text(json.dumps(keep, indent=2, ensure_ascii=False) + "\n")

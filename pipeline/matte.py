@@ -27,8 +27,10 @@ import tempfile
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
-BUILDS = (REPO / "build", REPO / "build-private")
+import paths as _paths
+
+REPO = _paths.REPO
+BUILDS = _paths.BUILDS
 ART = Path.home() / "artifacts" / "randompics-mattes"
 MATTES = ART / "mattes"
 REMOTE = "Frank@192.168.2.107"

@@ -10,11 +10,16 @@ import os
 import re
 from pathlib import Path
 
+import paths as _paths
+
 PIPELINE = Path(os.environ.get("RP_PIPELINE_DIR", Path(__file__).resolve().parent))
-EXCLUDE_FILE = PIPELINE / "exclude.txt"
-NON_SBS_FILE = PIPELINE / "non_sbs.txt"
-PRIVATE_FILE = PIPELINE / "private_albums.txt"
-OVERRIDES_FILE = PIPELINE / "album_overrides.txt"
+
+# Production state lives outside the clone (see paths.py); the old in-repo file is
+# the fallback until the migration has run.
+EXCLUDE_FILE = _paths.state_file("exclude.txt", PIPELINE / "exclude.txt")
+NON_SBS_FILE = _paths.state_file("non_sbs.txt", PIPELINE / "non_sbs.txt")
+PRIVATE_FILE = _paths.state_file("private_albums.txt", PIPELINE / "private_albums.txt")
+OVERRIDES_FILE = _paths.state_file("album_overrides.txt", PIPELINE / "album_overrides.txt")
 
 STAMP = re.compile(r"SV_(\d{8})_(\d{6})")
 

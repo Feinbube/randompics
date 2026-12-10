@@ -1,0 +1,5 @@
+# Per-photo album overrides: "<photo-id> <album-slug>". Overrides the time-based
+# album_for() and applies everywhere (private filtering, manifest).
+# Production state (RP_ROOT), edited by the admin UI; missing file = no overrides.
+# Example:
+# 20261101-142954  valencia-2026

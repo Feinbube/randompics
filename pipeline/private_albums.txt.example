@@ -1,0 +1,5 @@
+# Albums that must never appear in the public build. They are published only as
+# expiring /s/<token>/ shares (see pipeline/share.py). Production state (RP_ROOT).
+# Missing file = every album is public.
+# Example:
+# forum

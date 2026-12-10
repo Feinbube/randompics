@@ -5,3 +5,10 @@ source/
 .venv/
 __pycache__/
 *.pyc
+
+# Production state lives outside the clone (see pipeline/paths.py):
+# RP_ROOT (/srv/randompics) holds the four lists, admin state and the builds.
+pipeline/album_overrides.txt
+pipeline/exclude.txt
+pipeline/non_sbs.txt
+pipeline/private_albums.txt

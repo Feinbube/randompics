@@ -1,1 +1,0 @@
-# Per-photo album overrides: "<photo-id> <album-slug>".

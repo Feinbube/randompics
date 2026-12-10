@@ -38,6 +38,7 @@ class MoveRouteTest(unittest.TestCase):
         (Path(self.repo.name) / "build" / "covers").mkdir(parents=True)
         self.patches = [
             mock.patch.object(app, "REPO", Path(self.repo.name)),
+            mock.patch.object(app, "BUILD", Path(self.repo.name) / "build"),
             mock.patch.object(app, "album_choices", return_value=self.choices),
             mock.patch.object(app.library, "move_photos",
                               return_value={"public_touched": True}),
@@ -129,6 +130,7 @@ class MoveRouteTest(unittest.TestCase):
 
         deploy = mock.Mock(return_value=(True, "OK"))
         with mock.patch.object(app, "REPO", root), \
+             mock.patch.object(app, "BUILD", root / "build"), \
              mock.patch.object(app.subprocess, "run", side_effect=run), \
              mock.patch.object(app, "deploy_with_retry", deploy), \
              mock.patch("pathlib.Path.unlink", side_effect=OSError("locked")), \
@@ -149,6 +151,7 @@ class MoveRouteTest(unittest.TestCase):
 
         deploy = mock.Mock(return_value=(True, "OK"))
         with mock.patch.object(app, "REPO", root), \
+             mock.patch.object(app, "BUILD", root / "build"), \
              mock.patch.object(app.subprocess, "run", side_effect=run), \
              mock.patch.object(app, "deploy_with_retry", deploy), \
              mock.patch("pathlib.Path.unlink", side_effect=OSError("locked")), \

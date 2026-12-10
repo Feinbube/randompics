@@ -1,0 +1,5 @@
+# Photos without a side-by-side stereo pair: skipped by build.py and add_photo.py.
+# Production state (RP_ROOT), written by the build itself when it detects an
+# ordinary photo. Missing file = nothing skipped.
+# Example:
+# 20240812-101031

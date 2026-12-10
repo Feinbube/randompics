@@ -143,6 +143,7 @@ class RefreshCoverTest(unittest.TestCase):
             cover.write_bytes(b"old")
             summary = {"cover": {"id": SECOND, "tree": "public"}}
             with mock.patch.object(app, "REPO", root), \
+                 mock.patch.object(app, "BUILD", root / "build"), \
                  mock.patch.object(app, "album_summary", return_value=summary), \
                  mock.patch.object(app.subprocess, "run", side_effect=FileNotFoundError("python")), \
                  mock.patch.object(app.library, "deploy", return_value=(True, "OK")) as deploy:

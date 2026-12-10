@@ -24,8 +24,13 @@ from flask import (Flask, abort, flash, jsonify, redirect, render_template, requ
 
 ADMIN_DIR = Path(__file__).resolve().parent
 CODE = ADMIN_DIR.parent
-REPO = Path(os.environ.get("RP_REPO", CODE))
 sys.path.insert(0, str(CODE / "pipeline"))
+
+import paths as _paths  # noqa: E402  (needs pipeline/ on sys.path)
+
+REPO = Path(os.environ.get("RP_REPO", CODE))
+BUILD = _paths.BUILD
+BUILD_PRIVATE = _paths.BUILD_PRIVATE
 import library  # noqa: E402
 import publish  # noqa: E402
 import share as shares  # noqa: E402
@@ -46,8 +51,8 @@ ANALYSIS_FILE = STATE / "analysis.json"
 BLUR_MIN = 200.0  # Laplacian variance at 960 px; below this a photo counts as soft
 COVERS_FILE = STATE / "covers.json"
 PHOTO_ID = re.compile(r"^\d{8}-\d{6}$")
-MEDIA_ROOTS = {"public": REPO / "build" / "photos",
-               "private": REPO / "build-private" / "photos"}
+MEDIA_ROOTS = {"public": BUILD / "photos",
+               "private": BUILD_PRIVATE / "photos"}
 MEDIA_FILES = {"scene.jpg", "sbs.jpg", "sbs-raw.jpg", "depth.jpg", "thumb.jpg", "meta.json"}
 MAX_SHARE_DAYS = 365
 
@@ -281,7 +286,7 @@ def save_cover_pins(pins: dict[str, str]) -> None:
 def published_covers() -> dict[str, str]:
     """Album -> photo id of the cover the public build currently shows."""
     try:
-        raw = json.loads((REPO / "build" / "covers.json").read_text())
+        raw = json.loads((BUILD / "covers.json").read_text())
     except (OSError, ValueError, TypeError):
         return {}
     if not isinstance(raw, dict):
@@ -310,12 +315,12 @@ def refresh_cover(album: str) -> tuple[bool, str]:
     if not summary:
         return True, ""
     cover = summary.get("cover")
-    target = REPO / "build" / "covers" / f"{album}.jpg"
+    target = BUILD / "covers" / f"{album}.jpg"
     if not cover or cover.get("tree") != "public":
         target.unlink(missing_ok=True)
         return library.deploy()
     command = [str(SBS_PYTHON), str(REPO / "pipeline" / "covers.py"),
-               "--album", album, "--id", cover["id"], "--build", str(REPO / "build")]
+               "--album", album, "--id", cover["id"], "--build", str(BUILD)]
     detail = ""
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=60)
@@ -344,7 +349,7 @@ def ensure_cover(album: str) -> tuple[bool, str] | None:
     cover = summary.get("cover") or {}
     if cover.get("tree") != "public":
         return None
-    target = REPO / "build" / "covers" / f"{album}.jpg"
+    target = BUILD / "covers" / f"{album}.jpg"
     if target.is_file() and published_covers().get(album) == cover.get("id"):
         return None
     return refresh_cover(album)
@@ -1324,7 +1329,7 @@ def photo_album():
                     errors.append("Cover-Marker: " + str(mark_exc))
                     covers_safe = False
                 # Fail closed: never re-publish a cover that may show a moved photo.
-                cover_dir = REPO / "build" / "covers"
+                cover_dir = BUILD / "covers"
                 try:
                     for stale in cover_dir.glob("*.jpg"):
                         stale.unlink(missing_ok=True)
@@ -1347,7 +1352,7 @@ def photo_album():
                     covers_safe = False
             allow_empty = False
             try:
-                allow_empty = not json.loads((REPO / "build" / "manifest.json").read_text())
+                allow_empty = not json.loads((BUILD / "manifest.json").read_text())
             except (OSError, ValueError):
                 allow_empty = False
             # Deploy before scoring so a public-to-private move leaves the public site
@@ -1409,7 +1414,7 @@ def set_cover():
         flash(f"{pid}: Nur öffentliche Fotos können Cover sein.", "error")
         return redirect(back)
     command = [str(SBS_PYTHON), str(REPO / "pipeline" / "covers.py"),
-               "--album", album, "--id", pid, "--build", str(REPO / "build")]
+               "--album", album, "--id", pid, "--build", str(BUILD)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
         lines = (result.stdout + result.stderr).strip().splitlines()

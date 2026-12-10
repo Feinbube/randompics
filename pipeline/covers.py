@@ -7,6 +7,8 @@ import json
 import sys
 from pathlib import Path
 
+import paths as _paths
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build  # noqa: E402
 from render import write_covers  # noqa: E402
@@ -31,7 +33,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--album")
     ap.add_argument("--id")
-    ap.add_argument("--build", type=Path, default=Path("build"))
+    ap.add_argument("--build", type=Path, default=_paths.BUILD)
     args = ap.parse_args()
     if bool(args.album) != bool(args.id):
         print("--album and --id must be used together", file=sys.stderr)

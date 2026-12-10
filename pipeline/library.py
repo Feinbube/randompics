@@ -19,14 +19,16 @@ import publish
 from stamp import asset_stamp
 import share as shares_mod
 
-REPO = Path(os.environ.get("RP_REPO", Path(__file__).resolve().parent.parent))
+import paths as _paths
+
+REPO = Path(os.environ.get("RP_REPO", _paths.REPO))
 ALBUMS_JSON = REPO / "web" / "albums.json"
-PUBLIC = REPO / "build"
-PRIVATE = REPO / "build-private"
-SHARES_ROOT = Path(os.environ.get("RP_SHARES_ROOT", "/srv/randompics"))
+PUBLIC = _paths.BUILD
+PRIVATE = _paths.BUILD_PRIVATE
+SHARES_ROOT = _paths.ROOT
 SHARES = SHARES_ROOT / "shares"
 COVERS_UNSAFE = SHARES_ROOT / "covers-unsafe.json"
-SOURCE = REPO / "source" / "Valencia"
+SOURCE = _paths.SOURCE
 
 TREES = {"public": PUBLIC, "private": PRIVATE}
 PHOTO_FILES = ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth-bg.jpg",

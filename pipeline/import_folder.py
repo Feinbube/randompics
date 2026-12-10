@@ -27,7 +27,8 @@ import albums as album_rules  # noqa: E402
 import library  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-SOURCE = REPO / "source" / "Valencia"
+import paths as _paths
+SOURCE = _paths.SOURCE
 STAMP = re.compile(r"(20\d{6})[_-](\d{6})")
 MONTHS = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
           "August", "September", "Oktober", "November", "Dezember")
@@ -133,7 +134,7 @@ def main() -> int:
         slugs = ",".join(entry["slug"] for entry in albums_created)
         cmd = ["/home/hermes/projects/sbs3d/.venv/bin/python",
                str(Path(__file__).resolve().parent / "build.py"),
-               "--source", "source/Valencia", "--build", "build-private",
+               "--source", str(_paths.SOURCE), "--build", str(_paths.BUILD_PRIVATE),
                "--only-albums", slugs, "--workers", str(args.workers)]
         print("render:", " ".join(cmd), flush=True)
         result = subprocess.run(cmd, cwd=str(REPO))
