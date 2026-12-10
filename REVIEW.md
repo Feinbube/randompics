@@ -177,3 +177,25 @@ Open question worth a second opinion: the base warp and the object passes share 
 per-object mattes cannot give an object its own motion. If a subject needs to move rigidly, the
 object pass needs its own depth (the `?fix=B` path uses `mask_depths` as a uniform — it exists, it
 was measured as a no-op for this defect, but it is the hook for a proper rigid-object renderer).
+
+## 7. Renderer 2 (2026-12-10) — default
+
+`web/viewer.js` now has a second draw path (`render2`, `state.renderer = 2`, default). v1 remains as the fallback
+(used automatically if the v2 programs fail to compile; `RPViewer.setRenderer(1)` forces it).
+
+* **Depth edge snap** (`bakeDepth2`): a joint bilateral filter (radius `tune.rad` = 18 px, colour tolerance
+  `tune.sc` = 0.012, 9×9 taps) pulls the blurry `depth.jpg` onto the photo's colour edges once per load, at scene
+  resolution, into an R8 texture. This removes the halo (background leaves travelling with the object).
+* **Depth test instead of painter's order**: the foreground is drawn with `DEPTH_TEST`; the grid is drawn with
+  `frontFace(CW)` and back-face culling, so triangles that fold over (the black cuts in tusks/legs) vanish instead of
+  painting black.
+* **Stretch kill**: the fragment shader computes the texel density ρ from `dFdx/dFdy(uv)` and `discard`s fragments
+  stretched more than `tune.stretch` (2.6) × nominal, so the plate underneath (or the real right eye) shows through.
+* Plate/right-eye handling is unchanged (plate underlay, right-eye pass after a depth clear, cross-fade over
+  parallax [0.98, 1]). No pipeline or asset changes — works for every existing and future photo.
+
+Verification: `review/lab.html` + `review/ab_all.sh` render every example with v1 | v2 side by side (see headers).
+Results at strength 2: tusk cuts (134006) gone at p = ±0.9/−1; trunk wobble/streaks (152457, 152507) gone; grey ghost
+(152626) reduced; no regressions seen on the other photos. Still imperfect: the wire-fence photos (150053/150057) wave
+in both renderers (depth cannot represent the mesh); the dark patch on 133127 is untouched (matte/depth, not renderer).
+Tunables: `RPViewer.setTune({ stretch, rad, sc })`; the lab accepts them as URL parameters.

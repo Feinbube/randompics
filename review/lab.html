@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>renderer lab</title>
+<style>html,body{margin:0;background:#111}canvas{display:block;width:1200px;height:900px}</style>
+<canvas id="c" width="1200" height="900"></canvas>
+<script src="../web/viewer.js"></script>
+<script>
+// Renderer lab: one example photo, fixed parallax and strength, selectable renderer.
+//   lab.html?id=20250427-134006&p=-1&s=2&r=2        (p: -1 left .. +1 right, s: strength, r: renderer 1|2)
+const q = new URLSearchParams(location.search);
+const id = q.get('id'), p = parseFloat(q.get('p') ?? '0'), s = parseFloat(q.get('s') ?? '2'), r = parseInt(q.get('r') ?? '1', 10);
+const base = `../examples/${id}/`;
+// optional: photos without layers (no plate / right eye) resolve to null
+const img = (f, tries = 3) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => (tries > 1 ? res(img(f, tries - 1)) : res(null)); i.src = base + f; });
+(async () => {
+  const meta = await (await fetch(base + 'meta.json')).json();
+  const [scene, depth, right, plate, plateDepth] = await Promise.all([img('scene.jpg'), img('depth.jpg'), img('scene-r.jpg'), img('scene-bg.jpg'), img('depth-bg.jpg')]);
+  const masks = (await Promise.all(Array.from({ length: meta.masks || 0 }, (_, i) => img(`mask${i + 1}.png`)))).filter(Boolean);
+  const v = RPViewer.create(document.getElementById('c'));
+  v.load(scene, depth, meta.anchor);
+  v.setStrength(s); v.setSway(false);
+  if (v.setRenderer) v.setRenderer(r);
+  if (v.setTune) { const t = {}; for (const k of ['stretch','rad','sc','cull','z']) if (q.has(k)) t[k] = parseFloat(q.get(k)); v.setTune(t); }
+  if (right) v.setRight(right, meta.disparity_px);
+  if (plate && plateDepth) v.setLayers(plate, plateDepth, masks);
+  v.setMaskDepths(meta.mask_depths || []);
+  v.setTarget(p);
+  // the viewer eases toward the target; wait until it has settled
+  setTimeout(() => { window.__ready = true; document.title = 'ready'; }, 2500);
+})().catch((e) => { document.title = 'error ' + e.message; window.__err = e.message; });
+</script>

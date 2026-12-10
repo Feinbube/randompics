@@ -118,6 +118,88 @@ void main() {
   outColor = vec4(m);
 }`;
 
+  // ---- Renderer 2 -----------------------------------------------------------------------------
+  // The v1 mesh is a rubber sheet: every quad between a near and a far vertex is stretched across the depth step,
+  // dragging background into the subject (halos, trees that thicken and thin) and folding over itself (black cuts).
+  // v2 keeps the same displacement but (a) z-tests by depth so the nearer surface always wins, (b) culls folded
+  // (back-facing) triangles, (c) discards fragments whose texture is magnified more than STRETCH_MAX (the rubber
+  // band) so the plate behind shows instead, and (d) displaces by a depth map that was snapped to the photo's
+  // colour edges once at load (joint bilateral), so the step sits on the subject's real silhouette.
+  const VERT2 = `#version 300 es
+in vec2 a_uv;
+uniform sampler2D u_depth;
+uniform vec2 u_fit;
+uniform float u_amp;
+uniform float u_parallax;
+uniform float u_eye;
+uniform float u_cap;
+uniform float u_anchor;
+uniform float u_overscan;
+uniform float u_zscale;   // 0 for the plate pass (it sits behind everything)
+out vec2 v_uv;
+void main() {
+  float d = texture(u_depth, a_uv).r;
+  float edge = smoothstep(0.0, 0.015, a_uv.x) * smoothstep(0.0, 0.015, 1.0 - a_uv.x);
+  vec2 pos = (a_uv * 2.0 - 1.0) * u_fit;
+  float shift = (d - u_anchor) * u_amp * (u_parallax - u_eye) * edge;
+  if (u_cap > 0.0) shift = clamp(shift, -u_cap, u_cap);
+  pos.x -= shift;
+  pos *= u_overscan;
+  gl_Position = vec4(pos, 0.9 - 1.8 * d * u_zscale, 1.0);
+  v_uv = a_uv;
+}`;
+
+  const FRAG2 = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_photo;
+uniform float u_alpha;
+uniform vec2 u_nominal;   // uv per screen pixel when nothing is stretched
+uniform float u_kill;     // minimum acceptable texture density (1 = unstretched); 0 disables
+out vec4 outColor;
+void main() {
+  if (u_kill > 0.0) {
+    vec2 dx = dFdx(v_uv);
+    vec2 dy = dFdy(v_uv);
+    float rho = abs(dx.x * dy.y - dx.y * dy.x) / (u_nominal.x * u_nominal.y);
+    if (rho < u_kill) discard;
+  }
+  vec3 rgb = texture(u_photo, v_uv).rgb;
+  outColor = vec4(rgb * u_alpha, u_alpha);
+}`;
+
+  // One-off: snap the depth map to the photo's colour edges (joint bilateral filter at scene resolution).
+  const REFINE_FRAG = `#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_photo;
+uniform sampler2D u_depth;
+uniform vec2 u_px;
+uniform float u_rad;
+uniform float u_sc;
+out vec4 outColor;
+void main() {
+  vec3 c0 = texture(u_photo, v_uv).rgb;
+  float sw = 0.0;
+  float sd = 0.0;
+  for (int j = -4; j <= 4; j++) {
+    for (int i = -4; i <= 4; i++) {
+      vec2 off = vec2(float(i), float(j)) * (u_rad / 4.0);
+      vec2 uv = v_uv + off * u_px;
+      vec3 c = texture(u_photo, uv).rgb;
+      vec3 dc = c - c0;
+      float w = exp(-dot(dc, dc) / u_sc) * exp(-dot(off, off) / (u_rad * u_rad * 0.7));
+      sw += w;
+      sd += w * texture(u_depth, uv).r;
+    }
+  }
+  outColor = vec4(sd / max(sw, 1e-4));
+}`;
+
+  const STRETCH_MAX = 2.6;       // discard texture magnified more than this
+  const REFINE_RADIUS = 18;      // scene pixels
+  const REFINE_COLOR = 0.012;    // colour tolerance (squared rgb distance)
+
   // Drawing-buffer budget. A 4K display at devicePixelRatio 2 would otherwise
   // shade ~33M pixels per pass on a phone-class GPU and trigger a GPU reset.
   const MAX_PIXELS = 6e6;
@@ -164,7 +246,8 @@ void main() {
       strength: 1, sway: true, depthMode: false, fitMode: "contain",
       parallax: 0, target: 0, lastPointer: 0,
       layers: null, maskDepths: [], fix: "",
-      paused: false, running: false, dirty: true,
+      paused: false, running: false, dirty: true, renderer: 2,
+      tune: { stretch: 2.6, refine: 1, rad: 18, sc: 0.012, cull: 1, z: 1 },
       lost: false,
       // The decoded source images. The GPU textures are derived from these, so
       // a lost WebGL context (phone backgrounded, GPU reset) can be rebuilt
@@ -261,6 +344,32 @@ void main() {
       state.gridCoarse = buildGrid(gl, state.prog, PLATE_GRID_X, PLATE_GRID_Y);
       gl.bindVertexArray(state.grid.vao);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      // Renderer 2 (see VERT2): optional, falls back to renderer 1 if the driver rejects it.
+      state.prog2 = null;
+      state.refine = null;
+      try {
+        state.prog2 = createProgram(gl, VERT2, FRAG2);
+        gl.uniform1i(gl.getUniformLocation(state.prog2, "u_photo"), 0);
+        gl.uniform1i(gl.getUniformLocation(state.prog2, "u_depth"), 1);
+        const u = (n) => gl.getUniformLocation(state.prog2, n);
+        state.loc2 = {
+          fit: u("u_fit"), amp: u("u_amp"), parallax: u("u_parallax"), eye: u("u_eye"), cap: u("u_cap"),
+          anchor: u("u_anchor"), overscan: u("u_overscan"), zscale: u("u_zscale"), alpha: u("u_alpha"),
+          nominal: u("u_nominal"), kill: u("u_kill"),
+        };
+        const refineProg = createProgram(gl, COMBINE_VERT, REFINE_FRAG);
+        gl.uniform1i(gl.getUniformLocation(refineProg, "u_photo"), 0);
+        gl.uniform1i(gl.getUniformLocation(refineProg, "u_depth"), 1);
+        state.refine = {
+          prog: refineProg, vao: gl.createVertexArray(),
+          px: gl.getUniformLocation(refineProg, "u_px"),
+          rad: gl.getUniformLocation(refineProg, "u_rad"),
+          sc: gl.getUniformLocation(refineProg, "u_sc"),
+        };
+      } catch (error) {
+        state.prog2 = null;
+        state.refine = null;
+      }
       // The matte combiner is optional: without it the layered path falls back
       // to one draw per matte.
       state.combine = null;
@@ -364,6 +473,82 @@ void main() {
       return [(w * scale) / canvas.width, (h * scale) / canvas.height];
     }
 
+    // Renderer 2: plate behind, then the photo warped by the edge-snapped depth with a z-buffer, folded triangles
+    // culled and stretched fragments discarded; at the far end the real right eye is composited the same way.
+    function render2(fx, fy, amp) {
+      const gl = state.gl;
+      const L = state.loc2;
+      const cap = state.disparity > 0 ? (state.disparity / state.image.w) * (2 * fx) : 0;
+      const overscan = 1.03;
+      gl.useProgram(state.prog2);
+      gl.bindVertexArray(state.grid.vao);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(L.fit, fx, fy);
+      gl.uniform1f(L.amp, amp);
+      gl.uniform1f(L.anchor, state.anchor);
+      gl.uniform1f(L.overscan, overscan);
+      gl.uniform1f(L.cap, cap);
+      gl.uniform2f(L.nominal, 1 / (fx * canvas.width * overscan), 1 / (fy * canvas.height * overscan));
+      gl.clearColor(0, 0, 0, 0);
+      gl.clearDepth(1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const bind = (unit, texture) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+      };
+      const draw = (grid) => {
+        gl.bindVertexArray(grid.vao);
+        gl.drawElements(gl.TRIANGLES, grid.count, gl.UNSIGNED_INT, 0);
+      };
+      // The grid's triangles are clockwise on screen; a fold reverses them to counter-clockwise.
+      gl.frontFace(gl.CW);
+      gl.cullFace(gl.BACK);
+      // 1. Underlay: the inpainted plate (or, without layers, the plain photo) with no culling of stretch:
+      // whatever the foreground gives up shows this.
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.CULL_FACE);
+      gl.uniform1f(L.zscale, 0);
+      gl.uniform1f(L.parallax, state.parallax);
+      gl.uniform1f(L.eye, 0);
+      gl.uniform1f(L.alpha, 1);
+      gl.uniform1f(L.kill, 0);
+      if (state.layers) {
+        bind(0, state.layers.plateScene);
+        bind(1, state.layers.plateDepth);
+        draw(state.gridCoarse);
+      } else {
+        bind(0, state.textures.photo);
+        bind(1, state.textures.depth);
+        draw(state.grid);
+      }
+      // 2. Foreground: photo at the refined depth, nearer wins, rubber bands dropped.
+      if (state.tune.z) gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LESS);
+      if (state.tune.cull) gl.enable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform1f(L.zscale, 1);
+      gl.uniform1f(L.kill, state.tune.stretch > 0 ? 1 / state.tune.stretch : 0);
+      bind(0, state.textures.photo);
+      bind(1, state.textures.depth2);
+      draw(state.grid);
+      // 3. Far end: the real right eye, same rules, drawn over the left composite.
+      const mix = !state.textures.right ? 0 : smoothstep(0.98, 1, state.parallax);
+      if (mix > 0.001) {
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.uniform1f(L.eye, 1);
+        gl.uniform1f(L.alpha, mix);
+        bind(0, state.textures.right);
+        draw(state.grid);
+      }
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
+      gl.frontFace(gl.CCW);
+      gl.useProgram(state.prog);
+    }
+
     function render(now) {
       if (state.paused) {
         state.running = false;
@@ -397,6 +582,10 @@ void main() {
 
       const [fx, fy] = fit();
       const amp = BASE_AMP * state.strength;
+      if (state.renderer === 2 && !state.depthMode && state.prog2 && state.textures.depth2) {
+        render2(fx, fy, amp);
+        return;
+      }
       const near = Math.max(0, 1 - state.anchor);
       // Layered mode draws the inpainted plate and the object mattes, so it
       // does not need the near-mask expansion at all.
@@ -548,6 +737,58 @@ void main() {
       gl.bindTexture(gl.TEXTURE_2D, state.textures.photo);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, state.textures.depth);
+      if (state.renderer === 2) bakeDepth2();
+    }
+
+    // Renderer 2: depth snapped to the photo's colour edges, at scene resolution.
+    function bakeDepth2() {
+      const gl = state.gl;
+      deleteTex(state.textures.depth2);
+      state.textures.depth2 = null;
+      const r = state.refine;
+      if (!r || !state.textures.photo || !state.textures.depth || state.lost) return;
+      const w = state.src.scene.naturalWidth;
+      const h = state.src.scene.naturalHeight;
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer();
+      const previous = gl.getParameter(gl.VIEWPORT);
+      let ok = true;
+      try {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("fbo");
+        gl.viewport(0, 0, w, h);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.DEPTH_TEST);
+        gl.useProgram(r.prog);
+        gl.bindVertexArray(r.vao);
+        gl.uniform2f(r.px, 1 / w, 1 / h);
+        gl.uniform1f(r.rad, state.tune.rad);
+        gl.uniform1f(r.sc, state.tune.sc);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, state.textures.photo);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, state.textures.depth);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } catch (error) {
+        ok = false;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.viewport(previous[0], previous[1], previous[2], previous[3]);
+      gl.useProgram(state.prog);
+      gl.bindVertexArray(state.grid.vao);
+      if (!ok || gl.getError() !== gl.NO_ERROR) {
+        gl.deleteTexture(tex);
+        return;
+      }
+      state.textures.depth2 = tex;
     }
 
     function uploadRight() {
@@ -729,6 +970,7 @@ void main() {
       deleteTex(state.textures.photo);
       deleteTex(state.textures.depth);
       deleteTex(state.textures.right);
+      deleteTex(state.textures.depth2);
       state.textures = {};
       dropLayers();
       state.src = { scene: null, depth: null, right: null, layers: null };
@@ -755,6 +997,20 @@ void main() {
       state.dirty = true;
     }
 
+    // 1 = original rubber-sheet mesh, 2 = z-tested, stretch-culled mesh over an edge-snapped depth.
+    function setRenderer(n) {
+      state.renderer = n === 2 ? 2 : 1;
+      if (state.renderer === 2 && state.textures.photo && !state.textures.depth2) bakeDepth2();
+      state.dirty = true;
+    }
+
+    // QA / tuning: { stretch, refine, rad, sc }; changing refine/rad/sc rebakes the refined depth.
+    function setTune(o) {
+      Object.assign(state.tune, o);
+      if (state.renderer === 2 && state.textures.photo) bakeDepth2();
+      state.dirty = true;
+    }
+
     function setFix(mode) {
       state.fix = mode || "";
       state.dirty = true;
@@ -762,7 +1018,7 @@ void main() {
 
     return { load, resize, clear, setStrength, setFit, setSway, setDepthMode, setTarget,
              notePointer, setPaused, setRight, setDisparity, setLayers,
-             setMaskDepths, setFix };
+             setMaskDepths, setFix, setRenderer, setTune };
   }
 
   return { create };
