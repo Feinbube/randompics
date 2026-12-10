@@ -47,6 +47,7 @@ class CreateShareTest(unittest.TestCase):
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", registry), \
+                 mock.patch.object(share, "LABELS", web / "albums.json"), \
                  mock.patch.object(share._paths, "BUILD", build):
                 entry = share.create_share([build], ["alpha"], "Alpha", days=7)
 
@@ -89,6 +90,7 @@ class CreateShareTest(unittest.TestCase):
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", root / "shares.json"), \
+                 mock.patch.object(share, "LABELS", web / "albums.json"), \
                  mock.patch.object(share._paths, "BUILD", build):
                 with self.assertRaises(FileNotFoundError):
                     share.create_share([build], ["alpha"], "Alpha", days=7)
@@ -114,6 +116,7 @@ class CreateShareTest(unittest.TestCase):
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", root / "shares.json"), \
+                 mock.patch.object(share, "LABELS", web / "albums.json"), \
                  mock.patch.object(share._paths, "BUILD", missing_build):
                 entry = share.create_share([build], ["alpha"], "Alpha", days=7)
 
@@ -137,6 +140,7 @@ class RefreshShareTest(unittest.TestCase):
             with mock.patch.object(share, "WEB", web), \
                  mock.patch.object(share, "SHARES", shares), \
                  mock.patch.object(share, "REGISTRY", root / "shares.json"), \
+                 mock.patch.object(share, "LABELS", web / "albums.json"), \
                  mock.patch.object(share._paths, "BUILD", build):
                 entry = share.create_share([build], ["alpha"], "Alpha", days=7)
                 token_dir = shares / entry["token"]

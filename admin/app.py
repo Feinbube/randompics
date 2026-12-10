@@ -128,7 +128,7 @@ def protected(view):
 
 def album_labels() -> dict:
     try:
-        return json.loads((REPO / "web" / "albums.json").read_text())
+        return json.loads(_paths.ALBUMS.read_text())
     except OSError:
         return {}
 

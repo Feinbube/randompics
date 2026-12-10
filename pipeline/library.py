@@ -22,7 +22,7 @@ import share as shares_mod
 import paths as _paths
 
 REPO = Path(os.environ.get("RP_REPO", _paths.REPO))
-ALBUMS_JSON = REPO / "web" / "albums.json"
+ALBUMS_JSON = _paths.ALBUMS
 PUBLIC = _paths.BUILD
 PRIVATE = _paths.BUILD_PRIVATE
 SHARES_ROOT = _paths.ROOT

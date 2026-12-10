@@ -144,7 +144,11 @@ def main() -> int:
           exclude=("photos", "covers", "albums.json", "covers.json", "deployed.json"))
     stamp_assets(DOCROOT)
     # Never publish labels of private albums: /albums.json is fetched by the gallery.
-    labels = json.loads((REPO / "web" / "albums.json").read_text())
+    try:
+        labels = json.loads(_paths.ALBUMS.read_text())
+    except (OSError, ValueError):
+        print(f"WARN: no album labels at {_paths.ALBUMS}", file=sys.stderr)
+        labels = {}
     public_albums = {row["album"] for row in local}
     published = {slug: meta for slug, meta in labels.items() if slug in public_albums}
     write_atomic(DOCROOT / "albums.json",

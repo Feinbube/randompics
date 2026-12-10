@@ -57,3 +57,7 @@ def state_file(name: str, legacy: Path | None = None) -> Path:
 
 
 BUILDS = (BUILD, BUILD_PRIVATE)
+
+# Album labels/subtitles, edited in the admin UI and published (filtered) as
+# /albums.json. Production state: in the repo they made every rename a dirty tree.
+ALBUMS = state_file("albums.json", REPO / "web" / "albums.json")

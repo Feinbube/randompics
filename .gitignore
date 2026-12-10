@@ -12,3 +12,7 @@ pipeline/album_overrides.txt
 pipeline/exclude.txt
 pipeline/non_sbs.txt
 pipeline/private_albums.txt
+
+# Album labels are production state now (RP_ROOT/albums.json); deploy.py publishes
+# a filtered copy to the docroot.
+web/albums.json

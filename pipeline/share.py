@@ -40,6 +40,7 @@ DEFAULT_DAYS = 30
 PHOTO_FILES = ("scene.jpg", "scene-r.jpg", "scene-bg.jpg", "depth-bg.jpg",
                "sbs.jpg", "depth.jpg", "thumb.jpg", "meta.json")
 BUILDS = _paths.BUILDS
+LABELS = _paths.ALBUMS
 
 
 def photo_files(src_dir: Path) -> list[str]:
@@ -156,7 +157,7 @@ def create_share(source_build: str | Path | list[str | Path], albums: list[str],
             shutil.copy2(WEB / asset, dst / asset)
         # Album labels of private albums must not leak. If the filtering fails, fail
         # closed: the share keeps only the album(s) it was made for.
-        labels = json.loads((WEB / "albums.json").read_text())
+        labels = json.loads(LABELS.read_text())
         try:
             public = {row.get("album") for row in
                       json.loads((_paths.BUILD / "manifest.json").read_text())}
